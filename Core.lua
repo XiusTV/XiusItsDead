@@ -1,7 +1,7 @@
 --[[
     Xius It's Dead — Core
     Namespace, defaults (3 presets + unit toggles), slash commands, boot.
-    Forever 16001 / Retail API. Never registers COMBAT_LOG_EVENT_UNFILTERED.
+    Forever 16001 / Retail API. DoTs use UNIT_SPELLCAST_SUCCEEDED + UNIT_AURA only.
 ]]
 
 local addonName, ns = ...
@@ -9,13 +9,8 @@ local addonName, ns = ...
 local pairs = pairs
 local type = type
 local tostring = tostring
-local tonumber = tonumber
 local pcall = pcall
-local floor = math.floor
-local max = math.max
-local min = math.min
 local lower = string.lower
-local wipe = wipe or table.wipe
 
 ns.State = ns.State or {}
 ns.UI = ns.UI or {}
@@ -28,10 +23,10 @@ local Fn = ns.Fn
 
 Const.ADDON = addonName
 Const.TITLE = "Xius It's Dead"
-Const.VERSION = "2.0.0"
-Const.DB_VERSION = 2
-Const.UPDATE_INTERVAL = 0.05
-Const.LERP_SPEED = 12
+Const.VERSION = "2.5.0"
+Const.DB_VERSION = 7
+Const.UPDATE_INTERVAL = 0.25
+Const.LERP_SPEED = 18
 Const.WHITE = "Interface\\Buttons\\WHITE8X8"
 Const.TEXTURE_DIR = "Interface\\AddOns\\" .. addonName .. "\\Textures\\"
 Const.MAX_PLATES = 40
@@ -39,33 +34,51 @@ Const.DEFAULT_TICK = 3
 Const.RED_X = "Interface\\RaidFrame\\ReadyCheck-NotReady"
 Const.STRIPES = Const.TEXTURE_DIR .. "Stripes"
 Const.MAX_SEGMENTS = 8
+Const.MAX_SKULLS = 24
 Const.SKULL_MARK = 8
+Const.SKULL_TEX = "Interface\\TargetingFrame\\UI-RaidTargetingIcon_8"
+Const.SKULL_SIZE = 13
+Const.SKULL_STEP = 16
+Const.SKULL_BADGE = 14
 
--- High-contrast school hues that pop on red nameplates and green unit bars.
+-- Polished native-style overlay palette.
+Const.HATCH_PRIMARY = { 0.55, 0.58, 0.64 }   -- gunmetal diagonal stripes
+Const.HATCH_SECONDARY = { 0.48, 0.51, 0.58 }
+Const.HATCH_ALT_A = { 0.55, 0.58, 0.64 }
+Const.HATCH_ALT_B = { 0.48, 0.51, 0.58 }
+Const.TICK_SILVER = { 0.847, 0.863, 0.902 }  -- #D8DCE6 metallic silver
+Const.TICK_LETHAL = { 1.0, 0.78, 0.22 }      -- warm gold/crimson border
+Const.KILL_ZONE = { 0.06, 0.06, 0.08, 0.45 } -- charcoal translucent fill
+Const.LETHAL_ZONE = { 0.18, 0.03, 0.04, 0.58 }
+Const.HATCH_ALPHA = 0.55
+Const.PANEL_BG = { 0.05, 0.05, 0.06, 1.0 }
+Const.PANEL_BORDER = { 0.22, 0.22, 0.25, 1.0 }
+
+-- Distinct spell-school colors for stacked multi-DoT segments.
 Const.SCHOOL_COLORS = {
-    [1]  = { 1.00, 0.35, 0.35 }, -- Physical — warm red
-    [2]  = { 1.00, 0.92, 0.35 }, -- Holy — gold
-    [4]  = { 1.00, 0.55, 0.12 }, -- Fire — amber
-    [8]  = { 0.20, 0.95, 0.55 }, -- Nature — mint (not flat health green)
-    [16] = { 0.35, 0.85, 1.00 }, -- Frost — cyan
-    [20] = { 0.75, 0.55, 1.00 }, -- Frostfire
-    [32] = { 0.85, 0.35, 1.00 }, -- Shadow — magenta
-    [64] = { 1.00, 0.45, 0.85 }, -- Arcane — pink
+    [1]  = { 0.86, 0.24, 0.24 }, -- Physical / Bleed (crimson)
+    [2]  = { 0.96, 0.84, 0.36 }, -- Holy (gold)
+    [4]  = { 0.95, 0.48, 0.18 }, -- Fire (orange)
+    [8]  = { 0.30, 0.80, 0.38 }, -- Nature (emerald)
+    [16] = { 0.36, 0.80, 0.95 }, -- Frost (cyan)
+    [20] = { 0.85, 0.56, 0.45 }, -- Frostfire
+    [32] = { 0.64, 0.36, 0.92 }, -- Shadow (violet)
+    [64] = { 0.40, 0.68, 0.98 }, -- Arcane (azure)
 }
 
 Const.DOT_PALETTE = {
-    { 0.85, 0.35, 1.00 }, -- magenta
-    { 1.00, 0.55, 0.12 }, -- amber
-    { 0.20, 0.90, 0.95 }, -- teal
-    { 1.00, 0.88, 0.20 }, -- gold
-    { 0.55, 0.40, 1.00 }, -- purple
-    { 1.00, 0.35, 0.55 }, -- rose
-    { 0.35, 1.00, 0.70 }, -- spring
-    { 0.40, 0.70, 1.00 }, -- sky
+    { 0.86, 0.24, 0.24 },
+    { 0.64, 0.36, 0.92 },
+    { 0.30, 0.80, 0.38 },
+    { 0.95, 0.48, 0.18 },
+    { 0.40, 0.68, 0.98 },
+    { 0.96, 0.84, 0.36 },
+    { 0.36, 0.80, 0.95 },
+    { 0.82, 0.42, 0.68 },
 }
 
 Const.SCHOOL_MASKS = {
-    Physical = 1, Holy = 2, Fire = 4, Nature = 8,
+    Physical = 1, Bleed = 1, Holy = 2, Fire = 4, Nature = 8,
     Frost = 16, Shadow = 32, Arcane = 64,
 }
 
@@ -73,11 +86,179 @@ Const.KNOWN_TICKS = {
     ["Insect Swarm"] = 2,
     ["Curse of Agony"] = 2,
     ["Bane of Agony"] = 2,
+    ["Agony"] = 2,
     ["Fireball"] = 2,
     ["Holy Fire"] = 2,
     ["Rip"] = 2,
     ["Rupture"] = 2,
     ["Scorpid Poison"] = 2,
+    ["Deep Wounds"] = 2,
+    ["Ignite"] = 2,
+    ["Rake"] = 3,
+    ["Moonfire"] = 3,
+    ["Sunfire"] = 2,
+    ["Lacerate"] = 3,
+    ["Corruption"] = 3,
+    ["Shadow Word: Pain"] = 3,
+    ["Vampiric Touch"] = 3,
+    ["Devouring Plague"] = 3,
+    ["Serpent Sting"] = 3,
+    ["Rend"] = 3,
+    ["Immolate"] = 3,
+    ["Unstable Affliction"] = 3,
+    ["Flame Shock"] = 3,
+    ["Deadly Poison"] = 3,
+    ["Garrote"] = 3,
+    ["Siphon Life"] = 3,
+    ["Stellar Flare"] = 2,
+    ["Crimson Tempest"] = 2,
+    ["Thrash"] = 3,
+    ["Pyroblast"] = 3,
+    ["Living Bomb"] = 3,
+    ["Frost Fever"] = 3,
+    ["Blood Plague"] = 3,
+}
+
+-- Seed tick estimates for every DoT / bleed we track: { tickInterval, damagePerPlayerLevel }.
+-- Used the instant a DoT lands (before the live spell description is parsed) so the
+-- health-bar overlay appears on the very first tick. The real description numbers
+-- (C_Spell.GetSpellDescription) replace these as soon as they can be read.
+Const.DOT_SEEDS = {
+    ["Rake"] = { 3, 2.2 },
+    ["Rip"] = { 2, 2.4 },
+    ["Lacerate"] = { 3, 1.1 },
+    ["Thrash"] = { 3, 0.8 },
+    ["Moonfire"] = { 3, 1.1 },
+    ["Sunfire"] = { 2, 1.1 },
+    ["Stellar Flare"] = { 2, 1.1 },
+    ["Insect Swarm"] = { 2, 0.9 },
+    ["Corruption"] = { 3, 2.0 },
+    ["Agony"] = { 2, 1.0 },
+    ["Curse of Agony"] = { 2, 1.2 },
+    ["Bane of Agony"] = { 2, 1.2 },
+    ["Unstable Affliction"] = { 3, 2.2 },
+    ["Immolate"] = { 3, 1.4 },
+    ["Siphon Life"] = { 3, 1.2 },
+    ["Shadow Word: Pain"] = { 3, 2.2 },
+    ["Vampiric Touch"] = { 3, 1.8 },
+    ["Devouring Plague"] = { 3, 2.0 },
+    ["Holy Fire"] = { 2, 0.8 },
+    ["Rupture"] = { 2, 1.6 },
+    ["Garrote"] = { 3, 1.6 },
+    ["Crimson Tempest"] = { 2, 1.4 },
+    ["Deadly Poison"] = { 3, 1.2 },
+    ["Serpent Sting"] = { 3, 1.5 },
+    ["Rend"] = { 3, 1.0 },
+    ["Deep Wounds"] = { 2, 0.9 },
+    ["Flame Shock"] = { 3, 1.5 },
+    ["Scorpid Poison"] = { 2, 0.4 },
+    ["Fireball"] = { 2, 0.7 },
+    ["Pyroblast"] = { 3, 1.3 },
+    ["Living Bomb"] = { 3, 1.6 },
+    ["Ignite"] = { 2, 1.2 },
+    ["Frost Fever"] = { 3, 1.0 },
+    ["Blood Plague"] = { 3, 1.0 },
+}
+
+-- Base DoT durations (seconds) used to seed the cast / aura DoT tracker the
+-- instant a DoT is applied, before aura timing is readable or the first tick lands.
+Const.DOT_DURATIONS = {
+    ["Rake"] = 9, ["Rip"] = 12, ["Lacerate"] = 15, ["Thrash"] = 6,
+    ["Moonfire"] = 12, ["Sunfire"] = 12, ["Stellar Flare"] = 24, ["Insect Swarm"] = 12,
+    ["Corruption"] = 18, ["Agony"] = 18, ["Curse of Agony"] = 24, ["Bane of Agony"] = 24,
+    ["Unstable Affliction"] = 18, ["Immolate"] = 15, ["Siphon Life"] = 30,
+    ["Shadow Word: Pain"] = 18, ["Vampiric Touch"] = 15, ["Devouring Plague"] = 24,
+    ["Holy Fire"] = 10, ["Rupture"] = 16, ["Garrote"] = 18, ["Crimson Tempest"] = 12,
+    ["Deadly Poison"] = 12, ["Serpent Sting"] = 15, ["Rend"] = 21, ["Deep Wounds"] = 12,
+    ["Flame Shock"] = 12, ["Scorpid Poison"] = 10, ["Fireball"] = 8, ["Pyroblast"] = 12,
+    ["Living Bomb"] = 12, ["Ignite"] = 4, ["Frost Fever"] = 15, ["Blood Plague"] = 15,
+}
+
+-- Stacking bleeds: each successful cast adds one application (capped). Tick damage
+-- is per-application; remaining damage multiplies by current stacks.
+Const.STACKING_DOTS = {
+    ["Lacerate"] = 5,
+    ["Scorpid Poison"] = 5,
+    ["Deadly Poison"] = 5,
+}
+
+-- Per-tick Attack Power / Spell Power coefficients used when the tooltip text is
+-- empty or secret (16001 combat). Values are Classic/TBC/Forever approximations.
+Const.DOT_POWER = {
+    ["Rake"] = { ap = 0.08, sp = 0 },
+    ["Rip"] = { ap = 0.08, sp = 0, finisher = true },
+    ["Lacerate"] = { ap = 0.02, sp = 0 },
+    ["Thrash"] = { ap = 0.04, sp = 0 },
+    ["Rupture"] = { ap = 0.06, sp = 0, finisher = true },
+    ["Garrote"] = { ap = 0.07, sp = 0 },
+    ["Rend"] = { ap = 0.04, sp = 0 },
+    ["Deep Wounds"] = { ap = 0.03, sp = 0 },
+    ["Deadly Poison"] = { ap = 0.02, sp = 0 },
+    ["Serpent Sting"] = { ap = 0.02, sp = 0.08 },
+    ["Moonfire"] = { ap = 0, sp = 0.13 },
+    ["Sunfire"] = { ap = 0, sp = 0.13 },
+    ["Insect Swarm"] = { ap = 0, sp = 0.13 },
+    ["Corruption"] = { ap = 0, sp = 0.20 },
+    ["Curse of Agony"] = { ap = 0, sp = 0.10 },
+    ["Bane of Agony"] = { ap = 0, sp = 0.10 },
+    ["Agony"] = { ap = 0, sp = 0.10 },
+    ["Immolate"] = { ap = 0, sp = 0.15 },
+    ["Unstable Affliction"] = { ap = 0, sp = 0.20 },
+    ["Siphon Life"] = { ap = 0, sp = 0.10 },
+    ["Shadow Word: Pain"] = { ap = 0, sp = 0.18 },
+    ["Vampiric Touch"] = { ap = 0, sp = 0.20 },
+    ["Devouring Plague"] = { ap = 0, sp = 0.15 },
+    ["Holy Fire"] = { ap = 0, sp = 0.10 },
+    ["Flame Shock"] = { ap = 0, sp = 0.15 },
+    ["Ignite"] = { ap = 0, sp = 0.10 },
+    ["Fireball"] = { ap = 0, sp = 0.05 },
+    ["Pyroblast"] = { ap = 0, sp = 0.10 },
+}
+
+-- Classic / TBC / Forever rank spell IDs for the most common DoTs (name match is primary).
+Const.DOT_SPELL_IDS = {
+    [1822] = "Rake", [1823] = "Rake", [1824] = "Rake", [9904] = "Rake", [27003] = "Rake",
+    [48573] = "Rake", [48574] = "Rake",
+    [1079] = "Rip", [9492] = "Rip", [9493] = "Rip", [9752] = "Rip", [9894] = "Rip",
+    [9896] = "Rip", [27008] = "Rip", [49799] = "Rip", [49800] = "Rip",
+    [33745] = "Lacerate", [48567] = "Lacerate", [48568] = "Lacerate",
+    [8921] = "Moonfire", [8924] = "Moonfire", [8925] = "Moonfire", [8926] = "Moonfire",
+    [8927] = "Moonfire", [8928] = "Moonfire", [8929] = "Moonfire", [9833] = "Moonfire",
+    [9834] = "Moonfire", [9835] = "Moonfire", [26987] = "Moonfire", [26988] = "Moonfire",
+    [5570] = "Insect Swarm", [24974] = "Insect Swarm", [24975] = "Insect Swarm",
+    [24976] = "Insect Swarm", [24977] = "Insect Swarm", [27013] = "Insect Swarm",
+    [172] = "Corruption", [6222] = "Corruption", [6223] = "Corruption", [7648] = "Corruption",
+    [11671] = "Corruption", [11672] = "Corruption", [25311] = "Corruption", [27216] = "Corruption",
+    [980] = "Curse of Agony", [1014] = "Curse of Agony", [6217] = "Curse of Agony",
+    [11711] = "Curse of Agony", [11712] = "Curse of Agony", [11713] = "Curse of Agony",
+    [27218] = "Curse of Agony",
+    [348] = "Immolate", [707] = "Immolate", [1094] = "Immolate", [2941] = "Immolate",
+    [11665] = "Immolate", [11667] = "Immolate", [11668] = "Immolate", [25309] = "Immolate",
+    [27215] = "Immolate",
+    [30108] = "Unstable Affliction", [30404] = "Unstable Affliction", [30405] = "Unstable Affliction",
+    [589] = "Shadow Word: Pain", [594] = "Shadow Word: Pain", [970] = "Shadow Word: Pain",
+    [992] = "Shadow Word: Pain", [2767] = "Shadow Word: Pain", [10892] = "Shadow Word: Pain",
+    [10893] = "Shadow Word: Pain", [10894] = "Shadow Word: Pain", [25367] = "Shadow Word: Pain",
+    [25368] = "Shadow Word: Pain",
+    [2944] = "Devouring Plague", [19276] = "Devouring Plague", [19277] = "Devouring Plague",
+    [19278] = "Devouring Plague", [19279] = "Devouring Plague", [19280] = "Devouring Plague",
+    [25467] = "Devouring Plague",
+    [34914] = "Vampiric Touch", [34916] = "Vampiric Touch", [34917] = "Vampiric Touch",
+    [1943] = "Rupture", [8639] = "Rupture", [8640] = "Rupture", [11273] = "Rupture",
+    [11274] = "Rupture", [11275] = "Rupture", [26867] = "Rupture",
+    [703] = "Garrote", [8631] = "Garrote", [8632] = "Garrote", [8633] = "Garrote",
+    [11289] = "Garrote", [11290] = "Garrote", [26839] = "Garrote", [26884] = "Garrote",
+    [2818] = "Deadly Poison", [2819] = "Deadly Poison", [11353] = "Deadly Poison",
+    [11354] = "Deadly Poison", [25349] = "Deadly Poison", [26968] = "Deadly Poison",
+    [27187] = "Deadly Poison",
+    [1978] = "Serpent Sting", [13549] = "Serpent Sting", [13550] = "Serpent Sting",
+    [13551] = "Serpent Sting", [13552] = "Serpent Sting", [13553] = "Serpent Sting",
+    [13554] = "Serpent Sting", [13555] = "Serpent Sting", [25295] = "Serpent Sting",
+    [27016] = "Serpent Sting",
+    [772] = "Rend", [6546] = "Rend", [6547] = "Rend", [6548] = "Rend",
+    [11572] = "Rend", [11573] = "Rend", [11574] = "Rend", [25208] = "Rend",
+    [12834] = "Deep Wounds", [12849] = "Deep Wounds", [12867] = "Deep Wounds",
+    [12654] = "Ignite",
 }
 
 Const.IGNORED = {
@@ -123,42 +304,183 @@ Const.PRESETS = {
 }
 
 Const.DEFAULTS = {
-    dbVersion = 2,
+    dbVersion = 7,
     enabled = true,
-    preset = "classic",
-    showPortraitX = true,
-    autoSkull = false,
+    ShowTTK = true,
+    ShowAlert = true,
     trackTarget = true,
-    trackFocus = true,
-    trackToT = true,
-    trackNameplates = true,
-    fillR = 0.25,
-    fillG = 0.95,
-    fillB = 0.35,
-    fillA = 0.55,
+    trackFocus = false,
+    NameplateDotBar = true,
+    AlertTTK = 5,
+    AlertPct = 20,
+    ExecutePulse = true,
+    ExecuteSound = false,
+    IncludeDotDPS = false,
 }
 
 ---------------------------------------------------------------------------
--- Helpers
+-- Helpers (SecretValue + CombatGate via XiusCore service bus)
 ---------------------------------------------------------------------------
 
+function Fn.Secrets()
+    if State.secrets == nil then
+        if XiusCore and XiusCore.UseService then
+            State.secrets = XiusCore:UseService("SecretValue") or false
+        else
+            State.secrets = false
+        end
+    end
+    if State.secrets then
+        return State.secrets
+    end
+end
+
+function Fn.CombatGate()
+    if State.combat == nil then
+        if XiusCore and XiusCore.UseService then
+            State.combat = XiusCore:UseService("CombatGate") or false
+        else
+            State.combat = false
+        end
+    end
+    if State.combat then
+        return State.combat
+    end
+end
+
 function Fn.IsSecret(value)
+    local svc = Fn.Secrets()
+    if svc then
+        return svc:IsSecret(value)
+    end
     if value == nil then
         return false
     end
-    if type(issecretvalue) == "function" then
+    if XiusCore and XiusCore.Hidden then
+        return XiusCore:Hidden(value) and true or false
+    end
+    if issecretvalue then
         local ok, secret = pcall(issecretvalue, value)
-        if not ok or secret == true then
+        if ok then
+            if secret then
+                return true
+            end
+        elseif type(secret) == "string" and string.find(secret, "secret", 1, true) then
             return true
         end
     end
-    if type(canaccessvalue) == "function" then
-        local ok, access = pcall(canaccessvalue, value)
-        if not ok or access == false then
+    if issecrettable then
+        local ok, secret = pcall(issecrettable, value)
+        if ok and secret then
+            return true
+        end
+    end
+    if canaccessvalue then
+        local ok, can = pcall(canaccessvalue, value)
+        if ok and not can then
+            return true
+        end
+        if not ok and type(can) == "string" and string.find(can, "secret", 1, true) then
             return true
         end
     end
     return false
+end
+
+-- Safe for Lua arithmetic / comparisons. Forever secret numbers report
+-- type "number" but throw on +, -, *, /, <, >=, max(), min(), etc.
+function Fn.IsSafeNumber(v)
+    if Fn.IsSecret(v) then
+        return false
+    end
+    if type(v) ~= "number" then
+        return false
+    end
+    -- Reject NaN / inf so StatusBar and comparisons stay sane.
+    if v ~= v or v > 1e300 or v < -1e300 then
+        return false
+    end
+    return true
+end
+
+function Fn.ReadableString(value, fallback)
+    local svc = Fn.Secrets()
+    if svc and svc.ReadableString then
+        return svc:ReadableString(value, fallback)
+    end
+    if Fn.IsSecret(value) then
+        return fallback
+    end
+    if type(value) == "string" then
+        return value
+    end
+    return fallback
+end
+
+function Fn.ReadableNumber(value, fallback)
+    local svc = Fn.Secrets()
+    if svc and svc.ReadableNumber then
+        return svc:ReadableNumber(value, fallback)
+    end
+    if Fn.IsSafeNumber(value) then
+        return value
+    end
+    return fallback
+end
+
+function Fn.InCombat()
+    local gate = Fn.CombatGate()
+    if gate and gate.InCombat then
+        return gate:InCombat()
+    end
+    if InCombatLockdown then
+        local ok, locked = pcall(InCombatLockdown)
+        if not ok or Fn.IsSecret(locked) or locked == true then
+            return true
+        end
+    end
+    return false
+end
+
+-- Runs fn now when out of combat; otherwise queues on CombatGate until regen.
+-- Fallback (no XiusCore): one local regen listener only while work is queued.
+function Fn.DeferCombat(key, fn)
+    if type(fn) ~= "function" then
+        return false
+    end
+    local gate = Fn.CombatGate()
+    if gate and gate.Defer then
+        return gate:Defer(key, fn)
+    end
+    if not Fn.InCombat() then
+        pcall(fn)
+        return true
+    end
+    State.pendingCombat = State.pendingCombat or {}
+    local id = key or ("anon-" .. tostring((State.pendingSeq or 0) + 1))
+    if key == nil then
+        State.pendingSeq = (State.pendingSeq or 0) + 1
+    end
+    State.pendingCombat[id] = fn
+    if not State.pendingCombatFrame then
+        local f = CreateFrame("Frame")
+        State.pendingCombatFrame = f
+        f:RegisterEvent("PLAYER_REGEN_ENABLED")
+        f:SetScript("OnEvent", function(self)
+            local pending = State.pendingCombat
+            State.pendingCombat = nil
+            self:UnregisterEvent("PLAYER_REGEN_ENABLED")
+            State.pendingCombatFrame = nil
+            if type(pending) == "table" then
+                for _, work in pairs(pending) do
+                    if type(work) == "function" then
+                        pcall(work)
+                    end
+                end
+            end
+        end)
+    end
+    return true
 end
 
 function Fn.Readable(kind, fn, ...)
@@ -166,7 +488,30 @@ function Fn.Readable(kind, fn, ...)
         return nil
     end
     local ok, value = pcall(fn, ...)
-    if ok and not Fn.IsSecret(value) and type(value) == kind then
+    if not ok or Fn.IsSecret(value) then
+        return nil
+    end
+    if kind == "number" then
+        local svc = Fn.Secrets()
+        if svc and svc.ReadableNumber then
+            value = svc:ReadableNumber(value, nil)
+            if value == nil or not Fn.IsSafeNumber(value) then
+                return nil
+            end
+            return value
+        end
+        if not Fn.IsSafeNumber(value) then
+            return nil
+        end
+        return value
+    end
+    if kind == "string" then
+        local svc = Fn.Secrets()
+        if svc and svc.ReadableString then
+            return svc:ReadableString(value, nil)
+        end
+    end
+    if type(value) == kind then
         return value
     end
     return nil
@@ -197,12 +542,8 @@ end
 
 function Fn.Print(msg)
     if DEFAULT_CHAT_FRAME then
-        DEFAULT_CHAT_FRAME:AddMessage("|cffffd100Xius It's Dead|r " .. tostring(msg))
+        DEFAULT_CHAT_FRAME:AddMessage("|cffFFD100[Xius It's Dead]|r " .. tostring(msg))
     end
-end
-
-function Fn.Trace(msg)
-    -- Kept for engine diagnostics; silent unless a future debug flag is added.
 end
 
 function Fn.GetDB()
@@ -211,25 +552,84 @@ end
 
 function Fn.UnitEnabled(unit)
     local db = State.db
-    if not db or not db.enabled then
+    if not db or db.enabled == false then
+        return false
+    end
+    if db.ShowTTK == false and db.ShowAlert == false then
         return false
     end
     if unit == "target" then
         return db.trackTarget ~= false
     end
     if unit == "focus" then
-        return db.trackFocus ~= false
-    end
-    if unit == "targettarget" then
-        return db.trackToT ~= false
-    end
-    if type(unit) == "string" and unit:match("^nameplate%d+$") then
-        return db.trackNameplates ~= false
-    end
-    if unit == "previewPlate" or unit == "previewFocus" then
-        return true
+        return db.trackFocus == true
     end
     return false
+end
+
+local VALID_POINTS = {
+    TOP = true, BOTTOM = true, LEFT = true, RIGHT = true, CENTER = true,
+    TOPLEFT = true, TOPRIGHT = true, BOTTOMLEFT = true, BOTTOMRIGHT = true,
+}
+
+function Fn.ValidatePos(pos)
+    if type(pos) ~= "table" then
+        return nil
+    end
+    local pt = pos.point
+    local relPt = pos.relativePoint or pt
+    local x, y = pos.x, pos.y
+    if type(pt) ~= "string" or not VALID_POINTS[pt] then
+        return nil
+    end
+    if type(relPt) ~= "string" or not VALID_POINTS[relPt] then
+        relPt = pt
+    end
+    if not Fn.IsSafeNumber(x) or not Fn.IsSafeNumber(y) then
+        return nil
+    end
+    if x < -4000 or x > 4000 or y < -4000 or y > 4000 then
+        return nil
+    end
+    return {
+        point = pt,
+        relativePoint = relPt,
+        x = x,
+        y = y,
+        userMoved = pos.userMoved == true,
+    }
+end
+
+function Fn.SyncProfileDB()
+    if type(XiusUIDB) == "table" and type(XiusUIDB.itsdead) == "table" then
+        if State.db ~= XiusUIDB.itsdead then
+            State.db = XiusUIDB.itsdead
+            ns.db = XiusUIDB.itsdead
+        end
+        if XiusItsDeadDB ~= XiusUIDB.itsdead then
+            XiusItsDeadDB = XiusUIDB.itsdead
+        end
+        Fn.CopyTable(Const.DEFAULTS, State.db)
+        if type(State.db.ticks) ~= "table" then
+            State.db.ticks = {}
+        end
+        return State.db
+    end
+    return State.db
+end
+
+function Fn.NotifyEnabled()
+    Fn.SyncProfileDB()
+    if ns.UI and ns.UI.ApplyPositions then
+        ns.UI.ApplyPositions()
+    end
+    if ns.Engine and ns.Engine.SetEnabled then
+        local db = State.db
+        ns.Engine.SetEnabled(db and db.enabled ~= false)
+    end
+    if ns.UI and ns.UI.RefreshAll then
+        ns.UI.RefreshAll()
+    end
 end
 
 function Fn.ApplyPreset(id)
@@ -244,9 +644,7 @@ function Fn.ApplyPreset(id)
     for k, v in pairs(preset.values) do
         db[k] = v
     end
-    if ns.UI and ns.UI.RefreshAll then
-        ns.UI.RefreshAll()
-    end
+    Fn.NotifyEnabled()
     Fn.Print("Preset: " .. (preset.label or id))
 end
 
@@ -258,42 +656,76 @@ function Fn.ResetAll()
     for k, v in pairs(Const.DEFAULTS) do
         db[k] = v
     end
-    if ns.UI and ns.UI.RefreshAll then
-        ns.UI.RefreshAll()
+    db.pos = nil
+    db.focusPos = nil
+    if ns.UI and ns.UI.ResetPosition then
+        ns.UI.ResetPosition(true)
     end
-    Fn.Print("Settings reset.")
+    Fn.NotifyEnabled()
+    local Lib = _G.XiusCoreSettingsLib or _G.XiusUISettingsLib
+    if Lib and Lib.RefreshPage and Lib.frame and Lib.frame:IsShown() then
+        pcall(Lib.RefreshPage, Lib)
+    end
+    Fn.Print("Settings and position reset.")
 end
 
 local function MigrateDB(db)
-    -- Drop bloated v1 keys; keep unit toggles / preset if present.
     local keep = {
-        enabled = true, preset = true, showPortraitX = true, autoSkull = true,
-        trackTarget = true, trackFocus = true, trackToT = true, trackNameplates = true,
-        fillR = true, fillG = true, fillB = true, fillA = true, dbVersion = true,
-        ticks = true, execRatios = true,
+        enabled = true, ShowTTK = true, ShowAlert = true,
+        trackTarget = true, trackFocus = true, NameplateDotBar = true,
+        AlertTTK = true, AlertPct = true,
+        ExecutePulse = true, ExecuteSound = true, IncludeDotDPS = true,
+        pos = true, focusPos = true, dbVersion = true,
     }
     for k in pairs(db) do
         if not keep[k] then
             db[k] = nil
         end
     end
-    if db.preset == "juicy" then
-        db.preset = "ultimate"
+    if db.NameplateDotBar == nil then
+        db.NameplateDotBar = true
     end
-    local preset = Fn.FindById(Const.PRESETS, db.preset or "classic")
-    if preset and preset.values then
-        for k, v in pairs(preset.values) do
-            if db[k] == nil then
-                db[k] = v
-            end
+    if not Fn.IsSafeNumber(db.AlertTTK) or db.AlertTTK < 2 or db.AlertTTK > 10 then
+        db.AlertTTK = Const.DEFAULTS.AlertTTK
+    end
+    if not Fn.IsSafeNumber(db.AlertPct) or db.AlertPct < 5 or db.AlertPct > 35 then
+        db.AlertPct = Const.DEFAULTS.AlertPct
+    end
+    local prevVer = tonumber(db.dbVersion) or 0
+    db.pos = Fn.ValidatePos(db.pos)
+    db.focusPos = Fn.ValidatePos(db.focusPos)
+    -- Migrate legacy above-TargetFrame or non-user-dragged default positions to the
+    -- new left-of-TargetFrameHealthBar default anchor.
+    if prevVer < 7 and db.pos then
+        local pt = db.pos.point
+        if db.pos.userMoved ~= true or pt == "BOTTOMLEFT" or pt == "BOTTOM" or pt == "TOP" or pt == "TOPRIGHT" then
+            db.pos = nil
         end
     end
     db.dbVersion = Const.DB_VERSION
 end
 
+local function BindCoreModule()
+    if type(XiusCore) == "table" then
+        XiusCore.modules = XiusCore.modules or {}
+        XiusCore.modules.ItsDead = ns
+    end
+end
+
 local function InitDB()
     if type(XiusItsDeadDB) ~= "table" then
         XiusItsDeadDB = {}
+    end
+    if type(XiusUIDB) == "table" then
+        if type(XiusUIDB.itsdead) ~= "table" then
+            XiusUIDB.itsdead = XiusItsDeadDB
+        elseif XiusUIDB.itsdead ~= XiusItsDeadDB then
+            if next(XiusUIDB.itsdead) ~= nil then
+                XiusItsDeadDB = XiusUIDB.itsdead
+            else
+                XiusUIDB.itsdead = XiusItsDeadDB
+            end
+        end
     end
     local db = XiusItsDeadDB
     Fn.CopyTable(Const.DEFAULTS, db)
@@ -311,16 +743,36 @@ function Fn.OpenOptions(subTab)
         ns.Options.Open(subTab)
         return
     end
-    Fn.Print("Options are still loading. Try /xid again in a moment.")
+    Fn.Print("Options are still loading. Try /xdead again in a moment.")
 end
 
 local function RegisterSlash()
-    SLASH_XIUSITSDEAD1 = "/xid"
-    SLASH_XIUSITSDEAD2 = "/xiusitsdead"
+    SLASH_XIUSITSDEAD1 = "/xdead"
+    -- Legacy aliases stay bound silently so old macros keep working.
+    SLASH_XIUSITSDEAD2 = "/xid"
+    SLASH_XIUSITSDEAD3 = "/xiusitsdead"
     SlashCmdList.XIUSITSDEAD = function(msg)
-        msg = lower(msg or "")
+        msg = lower((msg or ""):match("^%s*(.-)%s*$") or "")
         if msg == "reset" then
             Fn.ResetAll()
+            return
+        end
+        if msg == "test" or msg == "sim" or msg == "simulate" then
+            if ns.UI and ns.UI.StartSimulation then
+                ns.UI.StartSimulation()
+            elseif ns.UI and ns.UI.RunPlacementTest then
+                ns.UI.RunPlacementTest(5)
+            else
+                Fn.Print("UI not ready yet.")
+            end
+            return
+        end
+        if msg == "debug" then
+            if ns.Engine and ns.Engine.DebugTarget then
+                ns.Engine.DebugTarget()
+            else
+                Fn.Print("Engine not ready yet.")
+            end
             return
         end
         if msg:find("^preset") then
@@ -338,6 +790,10 @@ boot:RegisterEvent("PLAYER_LOGIN")
 boot:SetScript("OnEvent", function(self, event, arg1)
     if event == "ADDON_LOADED" and arg1 == addonName then
         InitDB()
+        -- Bind shared Core services once (OptionalDeps: XiusCore loads first when present).
+        Fn.Secrets()
+        Fn.CombatGate()
+        BindCoreModule()
         RegisterSlash()
         State.loaded = true
         if ns.Engine and ns.Engine.OnLoaded then
@@ -351,6 +807,9 @@ boot:SetScript("OnEvent", function(self, event, arg1)
         end
         self:UnregisterEvent("ADDON_LOADED")
     elseif event == "PLAYER_LOGIN" then
+        Fn.Secrets()
+        Fn.CombatGate()
+        BindCoreModule()
         if ns.Engine and ns.Engine.OnLogin then
             ns.Engine.OnLogin()
         end
@@ -366,3 +825,5 @@ end)
 
 ns.InitDB = InitDB
 ns.DEFAULTS = Const.DEFAULTS
+ns.ApplySettings = Fn.NotifyEnabled
+ns.Apply = Fn.NotifyEnabled

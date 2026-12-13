@@ -1,20 +1,19 @@
 ## Interface: 16001
-## Title: |cffd4a85aXius|r |cff5cdb7aIt's Dead|r
-## Notes: Unified DoT kill prediction on target, focus, ToT, and nameplates. Presets: Minimal, Classic, Ultimate. Type /xid
+## Title: |cffFFD100Xius|r It's Dead
+## Notes: 16001 secret-safe TTK (12s regression window), Target-frame + Nameplate DoT StatusBar marker, and "IT'S DEAD!" alert. Type /xdead
 ## Author: Xius
-## Version: 2.0.0
+## Version: 2.5.0
 ## IconTexture: Interface\Icons\Spell_Shadow_DeathCoil
 ## SavedVariables: XiusItsDeadDB
 ## LoadSavedVariablesFirst: 1
-## Category: Combat
 ## Group: XiusCore
 ## X-Part-Of: XiusCore
-## AllowLoadGameType: standard, forever, camelot
 ## Dependencies: XiusCore
-## RequiredDeps: XiusCore
+## AllowLoadGameType: forever, camelot
 ## DefaultState: enabled
 
 Core.lua
 Engine.lua
 Overlays.lua
 Options.lua
+
