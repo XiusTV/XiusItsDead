@@ -1,17 +1,17 @@
 --[[
-    Xius It's Dead — Engine (Forever 16001)
+    Xius It's Dead — Engine
     Dual-mode Time-to-Kill (TTK), Execute Alert, and Nameplate DoT engine:
     - Accessible Mode (out of combat / readable HP): pre-allocated 6s sliding ring buffer
       of (t, hp) samples per UnitGUID; computes exact dps and ttk on the very first drop.
-    - Protected Mode (16001 combat/dungeon secret health): evaluates target health natively
+    - Protected Mode (combat/dungeon secret health): evaluates target health natively
       in C++ via C_CurveUtil.CreateCurve() + UnitHealthPercent(unit, true, curve) and formats
       the secret TTK string via C_StringUtil.RoundToNearestString / C_StringUtil.WrapString,
       plus a second execute-threshold curve driving the crimson "IT'S DEAD!" alert layer alpha.
-    - Forever 16001 / Retail API. DoTs use UNIT_SPELLCAST_SUCCEEDED + UNIT_AURA only.
+    - Modern / Forever API. DoTs use UNIT_SPELLCAST_SUCCEEDED + UNIT_AURA only.
       Zero UNIT_HEALTH_FREQUENT.
 ]]
 
-local _, ns = ...
+local addonName, ns = ...
 
 local type = type
 local pairs = pairs
@@ -69,20 +69,20 @@ Engine.playerGUID = nil
 Engine.inCombat = false
 
 local function isSecretVal(v)
-    if v == nil then
+    return Fn.IsSecret(v)
+end
+
+local function isSecretTable(t)
+    if type(t) ~= "table" then
         return false
     end
-    if type(issecretvalue) == "function" then
-        local ok, sec = pcall(issecretvalue, v)
-        if not ok or sec == true then
-            return true
-        end
+    local svc = Fn.Secrets and Fn.Secrets()
+    if svc and svc.IsSecretTable then
+        return svc:IsSecretTable(t)
     end
-    if type(canaccessvalue) == "function" then
-        local ok, can = pcall(canaccessvalue, v)
-        if not ok or can ~= true then
-            return true
-        end
+    if type(issecrettable) == "function" then
+        local ok, sec = pcall(issecrettable, t)
+        return (not ok) or sec == true
     end
     return false
 end
@@ -293,6 +293,21 @@ function Engine.IsAliveAttackable(unit)
     return true
 end
 
+-- Paint / cast-seed gate matching the Forever DoT marker: need a living unit that
+-- exists. Secret UnitCanAttack must not block seeding or painting.
+function Engine.CanPaintUnit(unit)
+    if safeTruth(UnitExists, unit) ~= true then
+        return false
+    end
+    if safeTruth(UnitIsDeadOrGhost, unit) == true then
+        return false
+    end
+    if safeTruth(UnitIsDead, unit) == true then
+        return false
+    end
+    return true
+end
+
 local function isHealthSecret(unit, rawHP, rawMax)
     if isSecretVal(rawHP) or isSecretVal(rawMax) then
         return true
@@ -307,7 +322,7 @@ local function isHealthSecret(unit, rawHP, rawMax)
     return false
 end
 
--- Reads accessible numeric health or detects 16001 protected/secret health.
+-- Reads accessible numeric health or detects protected/secret health.
 -- Returns: cur, maxH, pct (0..1), protected
 function Engine.ReadUnitHealth(unit)
     if safeTruth(UnitExists, unit) ~= true then
@@ -509,7 +524,7 @@ local function evaluateProtectedUnit(unit, st, now, dotDmg, dotCount)
 end
 
 ---------------------------------------------------------------------------
--- DoT damage model (16001-safe; UNIT_SPELLCAST_SUCCEEDED + UNIT_AURA)
+-- DoT damage model (secret-safe; UNIT_SPELLCAST_SUCCEEDED + UNIT_AURA)
 ---------------------------------------------------------------------------
 
 local DESC_TTL = 12
@@ -548,17 +563,11 @@ local function readTooltipInfoText(spellID)
         return nil
     end
     local ok, data = pcall(C_TooltipInfo.GetSpellByID, spellID)
-    if not ok or type(data) ~= "table" or isSecretVal(data) then
+    if not ok or type(data) ~= "table" or isSecretVal(data) or isSecretTable(data) then
         return nil
     end
-    if type(issecrettable) == "function" then
-        local okS, sec = pcall(issecrettable, data)
-        if not okS or sec == true then
-            return nil
-        end
-    end
     local lines = data.lines
-    if type(lines) ~= "table" or isSecretVal(lines) then
+    if type(lines) ~= "table" or isSecretVal(lines) or isSecretTable(lines) then
         return nil
     end
     local parts = {}
@@ -974,7 +983,7 @@ local function unitDotID(unit)
     return Engine.targetID
 end
 
--- Non-secret identity snapshot. Never stores a GUID (may be secret in 16001 combat).
+-- Non-secret identity snapshot. Never stores a GUID (may be secret in combat).
 function Engine.CaptureUnitID(unit)
     local id = unitDotID(unit)
     for k in pairs(id) do
@@ -1153,7 +1162,7 @@ function Engine.TickUnitDot(unit, name, spellID, amount, now)
     Engine.dotTickLive[name] = (isSafeNum(live) and live > 0) and (live * 0.7 + amount * 0.3) or amount
 end
 
--- Secret UNIT_COMBAT amount (normal in 16001 combat): advance schedule without teaching size.
+-- Secret UNIT_COMBAT amount (normal in combat): advance schedule without teaching size.
 -- Physical bleeds before firstTickAt only count the slot — never re-anchor (stops white-hit drift).
 function Engine.HiddenTickUnitDot(unit, name, now, schoolHint)
     if not isSafeStr(name) then
@@ -1390,13 +1399,7 @@ local function scanAuraEntry(unit, aura, now)
     end
 end
 
-local function isSecretTable(t)
-    if type(issecrettable) == "function" then
-        local ok, sec = pcall(issecrettable, t)
-        return (not ok) or sec == true
-    end
-    return false
-end
+-- Secret table helper consolidated at top of Engine.lua.
 
 -- TargetFrameDebuff1..16: sync remaining timers from visible cooldown frames when readable.
 function Engine.SyncTargetFrameDebuffs(now)
@@ -1516,11 +1519,11 @@ function Engine.ComputeRemainingDoTDamage(unit, now)
 end
 
 ---------------------------------------------------------------------------
--- Player cast feed for the DoT lists (16001-safe)
+-- Player cast feed for the DoT lists (secret-safe)
 ---------------------------------------------------------------------------
 
--- Combat-safe cast tracker. spellID may be secret in 16001; still pass it to C_Spell.GetSpellName
--- / GetSpellInfo so the readable DoT name can be recovered without reading secret fields.
+-- Combat-safe cast tracker. spellID may be secret in combat; still pass it to C_Spell.GetSpellName
+-- / C_Spell.GetSpellInfo so the readable DoT name can be recovered without reading secret fields.
 function Engine.OnPlayerCast(spellID)
     if State.db and State.db.enabled == false then
         return
@@ -1539,7 +1542,7 @@ function Engine.OnPlayerCast(spellID)
     if not name or not Engine.IsDotSpell(name) then
         return
     end
-    if not Engine.IsAliveAttackable("target") then
+    if not Engine.CanPaintUnit("target") then
         return
     end
     local now = GetTime()
@@ -1551,18 +1554,24 @@ function Engine.OnPlayerCast(spellID)
     if type(UnitIsUnit) == "function" then
         for plateUnit in pairs(Engine.plates) do
             local ok, same = pcall(UnitIsUnit, plateUnit, "target")
-            if ok and same == true then
+            if ok and not isSecretVal(same) and same == true then
                 Engine.ApplyUnitDot(plateUnit, name, spellID, now, nil, "cast", cp > 0 and cp or nil)
             end
         end
     end
     if seeded then
-        -- Paint immediately on the same frame the DoT lands (Kick runs SampleUnit + overlays).
+        -- Paint immediately on the same frame the DoT lands.
         Engine.Kick()
+        if ns.UI and ns.UI.PaintUnitBar then
+            ns.UI.PaintUnitBar("target", now)
+        end
+        if ns.UI and ns.UI.PaintNameplates then
+            ns.UI.PaintNameplates(now)
+        end
     end
 end
 
--- Dual UNIT_COMBAT path (Forever 16001):
+-- Dual UNIT_COMBAT path:
 --   * readable amount → learn tick size + anchor rhythm
 --   * secret amount (normal in combat) → advance schedule only (no size learn)
 -- Covers target, focus, and nameplate1..40.
@@ -1591,13 +1600,13 @@ local function mirrorTick(unit, isPlate, fn, name, spellID, amount, now, schoolH
     if unit == "target" and type(UnitIsUnit) == "function" then
         for plateUnit in pairs(Engine.plates) do
             local ok, same = pcall(UnitIsUnit, plateUnit, "target")
-            if ok and same == true then
+            if ok and not isSecretVal(same) and same == true then
                 fn(plateUnit, name, spellID, amount, now, schoolHint)
             end
         end
     elseif isPlate and type(UnitIsUnit) == "function" then
         local ok, same = pcall(UnitIsUnit, unit, "target")
-        if ok and same == true then
+        if ok and not isSecretVal(same) and same == true then
             fn("target", name, spellID, amount, now, schoolHint)
         end
     end
@@ -1685,17 +1694,17 @@ end
 -- Returns nil when the unit has no ticking player DoTs, else:
 --   dotDamage, dotCount, estMaxHP, pct (0..1 or nil when secret), exactCurrentHP (or nil)
 function Engine.GetDoTInfo(unit, now)
-    if not Engine.IsAliveAttackable(unit) then
+    -- Match Forever DoT marker: paint while the unit exists and is not plainly dead.
+    if not Engine.CanPaintUnit(unit) then
         return nil
     end
     now = now or GetTime()
     local dotDmg, dotCount = Engine.ComputeRemainingDoTDamage(unit, now)
-    if dotCount <= 0 or dotDmg <= 0 then
+    if dotCount <= 0 or not isSafeNum(dotDmg) or dotDmg <= 0 then
         return nil
     end
     local cur, maxH, pct = Engine.ReadUnitHealth(unit)
-    -- Raw UnitHealth / UnitHealthMax may be secret; StatusBar overlays accept them as
-    -- SetMinMaxValues / lethal-probe max without Lua arithmetic.
+    -- Always prefer raw UnitHealthMax (may be secret). StatusBars accept it in C++.
     local rawCur, rawMax = nil, nil
     do
         local okC, c = pcall(UnitHealth, unit)
@@ -1718,11 +1727,16 @@ function Engine.GetDoTInfo(unit, now)
         local st = Engine.state and Engine.state[unit]
         estMax = (guid and Engine.maxHPByGuid[guid]) or estimateUnitMaxHP(unit, st and st.baseMaxH)
     end
+    -- Forever marker: SetMinMaxValues(0, UnitHealthMax(...)) even when secret.
     local scaleMax = rawMax
     if scaleMax == nil or (isSafeNum(scaleMax) and scaleMax <= 0) then
         scaleMax = estMax
     end
-    if scaleMax == nil or (isSafeNum(scaleMax) and scaleMax <= 0) then
+    -- Last resort: still paint with a plain 1 so SetValue can show something; C++
+    -- compare with secret max is preferred whenever rawMax exists.
+    if scaleMax == nil then
+        scaleMax = 1
+    elseif isSafeNum(scaleMax) and scaleMax <= 0 then
         return nil
     end
     if not isSafeNum(estMax) or estMax <= 0 then
@@ -1874,7 +1888,7 @@ function Engine.SampleUnit(unit, now)
 
     local cur, maxH, pct, protected = Engine.ReadUnitHealth(unit)
 
-    -- Protected-health branch (16001 combat/instance secret health)
+    -- Protected-health branch (combat/instance secret health)
     if cur == nil or maxH == nil or maxH <= 0 then
         clearWindow(st)
         st.cur = nil
@@ -2029,7 +2043,9 @@ local function hasActiveTrackableUnit()
             return true
         end
     end
-    if barsEnabled() and Engine.IsAliveAttackable("target") then
+    -- Keep the 0.1s overlay driver alive while a living target can take DoT paint,
+    -- even when UnitCanAttack is secret in combat.
+    if barsEnabled() and Engine.CanPaintUnit("target") then
         return true
     end
     return hasAnyActivePlate()
@@ -2059,7 +2075,7 @@ local function paintOverlays(now)
 end
 
 local function onUpdate(self, elapsed)
-    if not isSafeNum(elapsed) or elapsed <= 0 then
+    if type(elapsed) ~= "number" or isSecretVal(elapsed) or elapsed <= 0 then
         return
     end
     if ns.UI and ns.UI.simActive then
@@ -2073,10 +2089,12 @@ local function onUpdate(self, elapsed)
 
     local now = GetTime()
     local anyActive = false
+    local ranWork = false
 
     -- DoT overlays + housekeep at 10 Hz so Forever / custom plates cannot bury the marker.
     if self.overlayAccum >= overlayInterval then
         self.overlayAccum = 0
+        ranWork = true
         Engine.PruneDotState(now)
         if paintOverlays(now) then
             anyActive = true
@@ -2086,6 +2104,7 @@ local function onUpdate(self, elapsed)
     -- TTK sampler stays on the 0.25s cadence.
     if self.accum >= sampleInterval then
         self.accum = 0
+        ranWork = true
         for i = 1, #Engine.UNITS do
             if Engine.SampleUnit(Engine.UNITS[i], now) then
                 anyActive = true
@@ -2096,7 +2115,7 @@ local function onUpdate(self, elapsed)
         end
     end
 
-    if not anyActive and not hasActiveTrackableUnit() then
+    if ranWork and not anyActive and not hasActiveTrackableUnit() then
         stopTicker()
     end
 end
@@ -2180,7 +2199,7 @@ local function onEvent(_, event, arg1, arg2, arg3, arg4)
 
     if event == "UNIT_SPELLCAST_SUCCEEDED" then
         -- Payload: unit, castGUID, spellID (RegisterUnitEvent / RegisterEvent).
-        -- Forever 16001 may secrete spellID; OnPlayerCast still resolves the name via C APIs.
+        -- Modern/Forever clients may secrete spellID; OnPlayerCast still resolves the name via C APIs.
         if arg1 == "player" and not (ns.UI and ns.UI.simActive) then
             local spellID = arg3
             -- Fallback if an older client orders args as (unit, spellID, ...)
@@ -2277,7 +2296,7 @@ local function onEvent(_, event, arg1, arg2, arg3, arg4)
             -- Seed plate DoTs from the current target when this plate is the target.
             if type(UnitIsUnit) == "function" then
                 local ok, same = pcall(UnitIsUnit, arg1, "target")
-                if ok and same == true then
+                if ok and not isSecretVal(same) and same == true then
                     local src = Engine.targetDoTs
                     if type(src) == "table" and #src > 0 then
                         local now = GetTime()
@@ -2326,8 +2345,8 @@ local function onEvent(_, event, arg1, arg2, arg3, arg4)
         -- Keep cast-seeded DoTs when the non-secret GUID is unchanged (retarget same mob).
         -- Clear when the unit is gone or the readable GUID differs. Never key tables on secret GUIDs.
         local newGuid = readSafeGUID("target")
-        local exists = UnitExists and UnitExists("target")
-        if not exists then
+        local exists = safeTruth(UnitExists, "target")
+        if exists == false then
             Engine.ClearUnitDots("target")
             Engine.targetDotGuid = nil
         elseif newGuid and Engine.targetDotGuid and newGuid ~= Engine.targetDotGuid then
@@ -2343,8 +2362,8 @@ local function onEvent(_, event, arg1, arg2, arg3, arg4)
         Engine.Kick()
     elseif event == "PLAYER_FOCUS_CHANGED" then
         local newGuid = readSafeGUID("focus")
-        local exists = UnitExists and UnitExists("focus")
-        if not exists then
+        local exists = safeTruth(UnitExists, "focus")
+        if exists == false then
             Engine.ClearUnitDots("focus")
             Engine.focusDotGuid = nil
         elseif newGuid and Engine.focusDotGuid and newGuid ~= Engine.focusDotGuid then
@@ -2358,30 +2377,9 @@ local function onEvent(_, event, arg1, arg2, arg3, arg4)
         Engine.ResetUnit("focus", true)
         Engine.Kick()
     elseif event == "PLAYER_REGEN_DISABLED" then
-        Engine.inCombat = true
-        if ns.UI and ns.UI.StopSimulation then
-            ns.UI.StopSimulation(true)
-        end
-        -- Anchor combat start timestamp for any existing pre-combat baseline.
-        local now = GetTime()
-        for i = 1, #Engine.UNITS do
-            local st = Engine.state[Engine.UNITS[i]]
-            if st and st.baseFrac ~= nil and st.baseSeq == st.targetSeq then
-                st.baseTime = now
-            end
-        end
-        Engine.Kick()
+        Engine.OnCombatEnter()
     elseif event == "PLAYER_REGEN_ENABLED" then
-        Engine.inCombat = false
-        for u in pairs(Engine.plateDoTs) do
-            Engine.plateDoTs[u] = nil
-        end
-        Engine.ClearUnitDots("target")
-        Engine.ClearUnitDots("focus")
-        for i = 1, #Engine.UNITS do
-            Engine.ResetUnit(Engine.UNITS[i], true)
-        end
-        Engine.Kick()
+        Engine.OnCombatLeave()
     elseif event == "ENCOUNTER_START" or event == "ENCOUNTER_END" then
         for i = 1, #Engine.UNITS do
             Engine.ResetUnit(Engine.UNITS[i], true)
@@ -2402,8 +2400,7 @@ local function onEvent(_, event, arg1, arg2, arg3, arg4)
         if type(UnitExists) == "function" then
             for i = 1, 40 do
                 local np = "nameplate" .. i
-                local okE, exists = pcall(UnitExists, np)
-                if okE and exists == true then
+                if safeTruth(UnitExists, np) == true then
                     Engine.plates[np] = true
                 end
             end
@@ -2430,6 +2427,35 @@ local function safeRegisterUnitEvent(frame, eventName)
     pcall(frame.RegisterEvent, frame, eventName)
 end
 
+function Engine.OnCombatEnter()
+    Engine.inCombat = true
+    if ns.UI and ns.UI.StopSimulation then
+        ns.UI.StopSimulation(true)
+    end
+    -- Anchor combat start timestamp for any existing pre-combat baseline.
+    local now = GetTime()
+    for i = 1, #Engine.UNITS do
+        local st = Engine.state[Engine.UNITS[i]]
+        if st and st.baseFrac ~= nil and st.baseSeq == st.targetSeq then
+            st.baseTime = now
+        end
+    end
+    Engine.Kick()
+end
+
+function Engine.OnCombatLeave()
+    Engine.inCombat = false
+    for u in pairs(Engine.plateDoTs) do
+        Engine.plateDoTs[u] = nil
+    end
+    Engine.ClearUnitDots("target")
+    Engine.ClearUnitDots("focus")
+    for i = 1, #Engine.UNITS do
+        Engine.ResetUnit(Engine.UNITS[i], true)
+    end
+    Engine.Kick()
+end
+
 function Engine.OnLoaded()
 end
 
@@ -2441,8 +2467,14 @@ function Engine.OnLogin()
     events:RegisterEvent("PLAYER_LEVEL_UP")
     events:RegisterEvent("PLAYER_TARGET_CHANGED")
     events:RegisterEvent("PLAYER_FOCUS_CHANGED")
-    events:RegisterEvent("PLAYER_REGEN_DISABLED")
-    events:RegisterEvent("PLAYER_REGEN_ENABLED")
+    local core = _G.XiusCore
+    if type(core) == "table" and type(core.RegisterCallback) == "function" then
+        core:RegisterCallback("XIUS_COMBAT_ENTER", Engine, Engine.OnCombatEnter)
+        core:RegisterCallback("XIUS_COMBAT_LEAVE", Engine, Engine.OnCombatLeave)
+    else
+        events:RegisterEvent("PLAYER_REGEN_DISABLED")
+        events:RegisterEvent("PLAYER_REGEN_ENABLED")
+    end
     events:RegisterEvent("ENCOUNTER_START")
     events:RegisterEvent("ENCOUNTER_END")
     events:RegisterEvent("PLAYER_ENTERING_WORLD")
@@ -2468,8 +2500,7 @@ function Engine.OnLogin()
     if type(UnitExists) == "function" then
         for i = 1, 40 do
             local np = "nameplate" .. i
-            local okE, exists = pcall(UnitExists, np)
-            if okE and exists == true then
+            if safeTruth(UnitExists, np) == true then
                 Engine.plates[np] = true
             end
         end

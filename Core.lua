@@ -1,7 +1,7 @@
 --[[
     Xius It's Dead — Core
     Namespace, defaults (3 presets + unit toggles), slash commands, boot.
-    Forever 16001 / Retail API. DoTs use UNIT_SPELLCAST_SUCCEEDED + UNIT_AURA only.
+    Modern / Forever API. DoTs use UNIT_SPELLCAST_SUCCEEDED + UNIT_AURA only.
 ]]
 
 local addonName, ns = ...
@@ -23,8 +23,8 @@ local Fn = ns.Fn
 
 Const.ADDON = addonName
 Const.TITLE = "Xius It's Dead"
-Const.VERSION = "2.5.0"
-Const.DB_VERSION = 7
+Const.VERSION = "2.6.0"
+Const.DB_VERSION = 12
 Const.UPDATE_INTERVAL = 0.25
 Const.LERP_SPEED = 18
 Const.WHITE = "Interface\\Buttons\\WHITE8X8"
@@ -183,7 +183,7 @@ Const.STACKING_DOTS = {
 }
 
 -- Per-tick Attack Power / Spell Power coefficients used when the tooltip text is
--- empty or secret (16001 combat). Values are Classic/TBC/Forever approximations.
+-- empty or secret in combat. Values are Classic/TBC/Forever approximations.
 Const.DOT_POWER = {
     ["Rake"] = { ap = 0.08, sp = 0 },
     ["Rip"] = { ap = 0.08, sp = 0, finisher = true },
@@ -700,6 +700,15 @@ local function MigrateDB(db)
         local pt = db.pos.point
         if db.pos.userMoved ~= true or pt == "BOTTOMLEFT" or pt == "BOTTOM" or pt == "TOP" or pt == "TOPRIGHT" then
             db.pos = nil
+        end
+    end
+    -- v8–v12: clear stuck/outdated badge anchors so the freestanding mover starts clean.
+    if prevVer < 12 then
+        db.pos = nil
+        db.focusPos = nil
+        local xui = _G.XiusUI or _G.XiusCore
+        if xui and xui.Movers and xui.Movers.ClearSavedPosition then
+            pcall(xui.Movers.ClearSavedPosition, xui.Movers, "XiusItsDead")
         end
     end
     db.dbVersion = Const.DB_VERSION

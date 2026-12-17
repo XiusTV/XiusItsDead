@@ -1,7 +1,7 @@
 --[[
-    Xius It's Dead — Overlays (Forever 16001)
+    Xius It's Dead — Overlays
     - Standalone UIParent TTK & "IT'S DEAD!" alert frame (with XiusCore Frame Mover).
-    - Secret-safe rendering: supports both accessible numeric TTK and 16001 protected-health
+    - Secret-safe rendering: supports both accessible numeric TTK and protected-health
       curve strings (passed directly to FontString:SetText) + curve-driven alert layer alpha
       (passed directly to Frame:SetAlpha) with zero secret comparisons or Lua errors.
     - Taint-free UIParent-owned DoT damage overlay painted on the Target/Focus health bars AND
@@ -10,7 +10,7 @@
     - Self-contained 10-second Simulate dry run (aborts automatically on PLAYER_REGEN_DISABLED).
 ]]
 
-local _, ns = ...
+local addonName, ns = ...
 
 local type = type
 local pairs = pairs
@@ -55,46 +55,50 @@ local simDriver = CreateFrame("Frame")
 simDriver:Hide()
 
 local function isSecretVal(v)
-    if v == nil then
-        return false
-    end
-    if type(issecretvalue) == "function" then
-        local ok, sec = pcall(issecretvalue, v)
-        if not ok or sec == true then
-            return true
-        end
-    end
-    if type(canaccessvalue) == "function" then
-        local ok, can = pcall(canaccessvalue, v)
-        if not ok or can ~= true then
-            return true
-        end
-    end
-    return false
+    return Fn.IsSecret(v)
 end
 
 local function isSecretTable(t)
     if type(t) ~= "table" then
         return false
     end
+    local svc = Fn.Secrets and Fn.Secrets()
+    if svc and svc.IsSecretTable then
+        return svc:IsSecretTable(t)
+    end
     if type(issecrettable) == "function" then
         local ok, sec = pcall(issecrettable, t)
-        if not ok or sec == true then
-            return true
-        end
+        return (not ok) or sec == true
     end
     return false
 end
 
+local function packChildren(ok, ...)
+    if not ok then
+        return nil
+    end
+    return { ... }
+end
+
 -- Safe method/field probes: indexing Blizzard nameplate tables while tainted throws
 -- "attempted to index a table that cannot be accessed while tainted".
+local function readTableField(tbl, key)
+    return tbl[key]
+end
+
+local function callIsForbidden(frame)
+    local fn = frame.IsForbidden
+    if type(fn) ~= "function" then
+        return false
+    end
+    return fn(frame) and true or false
+end
+
 local function hasMethod(frame, name)
     if type(frame) ~= "table" then
         return false
     end
-    local ok, fn = pcall(function()
-        return frame[name]
-    end)
+    local ok, fn = pcall(readTableField, frame, name)
     return ok and type(fn) == "function"
 end
 
@@ -102,9 +106,7 @@ local function safeField(frame, key)
     if type(frame) ~= "table" or type(key) ~= "string" then
         return nil
     end
-    local ok, value = pcall(function()
-        return frame[key]
-    end)
+    local ok, value = pcall(readTableField, frame, key)
     if not ok then
         return nil
     end
@@ -126,15 +128,9 @@ local function isForbidden(frame)
         return true
     end
     -- Entire frame.IsForbidden read must be inside pcall: tainted execution cannot
-    -- index some Blizzard nameplate tables at all (Forever 16001).
-    local ok, forbidden = pcall(function()
-        local fn = frame.IsForbidden
-        if type(fn) ~= "function" then
-            return false
-        end
-        return fn(frame) and true or false
-    end)
-    return (not ok) or forbidden == true
+    -- index some Blizzard nameplate tables at all.
+    local ok, forbidden = pcall(callIsForbidden, frame)
+    return (not ok) or (not isSecretVal(forbidden) and forbidden == true)
 end
 
 local function isSafeShown(frame)
@@ -148,7 +144,7 @@ local function isSafeShown(frame)
     if not okV then
         return false
     end
-    -- Secret IsShown: treat as visible (16001 combat); only reject plain false.
+    -- Secret IsShown: treat as visible in combat; only reject plain false.
     if not isSecretVal(shown) and shown ~= true then
         return false
     end
@@ -237,10 +233,10 @@ function UI.CreateBadge(name)
     text:SetTextColor(1.0, 0.82, 0.0, 1.0)
     text:SetText("TTK --")
 
-    -- Alert layer: plain frame + textures only (explicit SetSize, single-point anchor).
+    -- Alert layer sits centered on the badge so the mover highlight matches the visual.
     local alertLayer = CreateFrame("Frame", nil, badge)
     alertLayer:SetSize(118, 24)
-    alertLayer:SetPoint("RIGHT", badge, "RIGHT", 0, 0)
+    alertLayer:SetPoint("CENTER", badge, "CENTER", 0, 0)
     alertLayer:SetFrameLevel(badge:GetFrameLevel() + 2)
     alertLayer:EnableMouse(false)
     paintSolidChrome(alertLayer, 1.0, 0.25, 0.25, 1.0, 0.20, 0.03, 0.05, 0.94)
@@ -291,10 +287,40 @@ function UI.CreateBadge(name)
     badge.pulse = pulse
     badge.lastLabel = nil
     badge.lastAlertLabel = nil
+    badge.lastStyleMode = nil
     badge.lastPulseOn = nil
     badge.execSoundKey = nil
     badge.anchorMode = nil
+    badge._xidDragging = false
     badge:Hide()
+
+    -- Freestanding movable object: native drag when Unlock Frames is on.
+    -- XiusCore skips its StartMoving wiring when onUnlockChanged is provided,
+    -- so the badge owns StartMoving / StopMoving itself.
+    badge:SetMovable(true)
+    badge:SetScript("OnDragStart", function(self)
+        if not UI.moverUnlocked then
+            return
+        end
+        if InCombatLockdown and InCombatLockdown() then
+            return
+        end
+        self._xidDragging = true
+        if self.StartMoving then
+            self:StartMoving()
+        end
+    end)
+    badge:SetScript("OnDragStop", function(self)
+        if self.StopMovingOrSizing then
+            self:StopMovingOrSizing()
+        end
+        self._xidDragging = false
+        if self == UI.badges.target then
+            UI.SavePositionFromFrame(self)
+        elseif self == UI.badges.focus then
+            UI.SaveFocusPositionFromFrame(self)
+        end
+    end)
     return badge
 end
 
@@ -320,6 +346,70 @@ local function getSavedPos(unit)
         return Fn.ValidatePos(raw)
     end
     return nil
+end
+
+-- Capture badge as absolute UIParent CENTER offsets (never health-bar relative).
+local function captureAbsolutePos(badge)
+    if type(badge) ~= "table" or isForbidden(badge) then
+        return nil
+    end
+    local okL, left = pcall(badge.GetLeft, badge)
+    local okB, bottom = pcall(badge.GetBottom, badge)
+    local okW, width = pcall(badge.GetWidth, badge)
+    local okH, height = pcall(badge.GetHeight, badge)
+    local okS, scale = pcall(badge.GetEffectiveScale, badge)
+    if not (okL and okB and isSafeNum(left) and isSafeNum(bottom)) then
+        -- Fallback: GetPoint only when already relative to UIParent.
+        local okP, pt, rel, rp, x, y = pcall(badge.GetPoint, badge, 1)
+        if okP and type(pt) == "string" and (rel == nil or rel == UIParent)
+            and isSafeNum(x) and isSafeNum(y) then
+            if Fn and Fn.ValidatePos then
+                return Fn.ValidatePos({
+                    point = pt,
+                    relativePoint = (type(rp) == "string" and rp) or pt,
+                    x = x,
+                    y = y,
+                    userMoved = true,
+                })
+            end
+        end
+        return nil
+    end
+    local s = (okS and isSafeNum(scale) and scale > 0) and scale or 1
+    local uiS = 1
+    if UIParent.GetEffectiveScale then
+        local okU, us = pcall(UIParent.GetEffectiveScale, UIParent)
+        if okU and isSafeNum(us) and us > 0 then
+            uiS = us
+        end
+    end
+    local w = (okW and isSafeNum(width)) and width or 76
+    local h = (okH and isSafeNum(height)) and height or 22
+    local cx = (left + w * 0.5) * s / uiS
+    local cy = (bottom + h * 0.5) * s / uiS
+    local ux = (UIParent.GetWidth and UIParent:GetWidth() or 0) * 0.5
+    local uy = (UIParent.GetHeight and UIParent:GetHeight() or 0) * 0.5
+    if Fn and Fn.ValidatePos then
+        return Fn.ValidatePos({
+            point = "CENTER",
+            relativePoint = "CENTER",
+            x = floor(cx - ux + 0.5),
+            y = floor(cy - uy + 0.5),
+            userMoved = true,
+        })
+    end
+    return nil
+end
+
+local function applySavedPos(badge, saved)
+    if not badge or not saved then
+        return false
+    end
+    badge:ClearAllPoints()
+    badge:SetPoint(saved.point, UIParent, saved.relativePoint, saved.x, saved.y)
+    badge.anchorMode = "saved"
+    badge.anchorFrame = nil
+    return true
 end
 
 local function measureWidth(hb)
@@ -363,7 +453,7 @@ local function isStatusBar(f)
 end
 
 -- Prefer a filling health StatusBar: width > 20, height >= 4 when measurable.
--- Secret sizes still accept a shown StatusBar (16001 combat).
+-- Secret sizes still accept a shown StatusBar.
 local function barShown(bar)
     if not isSafeShown(bar) then
         return false
@@ -389,7 +479,9 @@ local function isOverlayBar(bar)
         end
         s = s:lower()
         return s:find("absorb", 1, true) or s:find("prediction", 1, true)
-            or s:find("tempmax", 1, true) or s:find("heal", 1, true)
+            or s:find("tempmax", 1, true) or s:find("healprediction", 1, true)
+            or s:find("myheal", 1, true) or s:find("otherheal", 1, true)
+            or s:find("overheal", 1, true)
     end
     if hasMethod(bar, "GetName") then
         local ok, n = pcall(bar.GetName, bar)
@@ -404,6 +496,16 @@ local function isOverlayBar(bar)
         end
     end
     return false
+end
+
+local function isNonHealthBarLabel(s)
+    if type(s) ~= "string" or isSecretVal(s) then
+        return false
+    end
+    local lower = s:lower()
+    return lower:find("cast", 1, true) or lower:find("power", 1, true)
+        or lower:find("mana", 1, true) or lower:find("energy", 1, true)
+        or lower:find("rage", 1, true)
 end
 
 local function isLikelyHealthBar(bar)
@@ -425,13 +527,14 @@ local function isLikelyHealthBar(bar)
     end
     if hasMethod(bar, "GetName") then
         local okN, n = pcall(bar.GetName, bar)
-        if okN and type(n) == "string" and not isSecretVal(n) then
-            local lower = n:lower()
-            if lower:find("cast", 1, true) or lower:find("power", 1, true)
-                or lower:find("mana", 1, true) or lower:find("energy", 1, true)
-                or lower:find("rage", 1, true) then
-                return false
-            end
+        if okN and isNonHealthBarLabel(n) then
+            return false
+        end
+    end
+    if hasMethod(bar, "GetParentKey") then
+        local okK, k = pcall(bar.GetParentKey, bar)
+        if okK and isNonHealthBarLabel(k) then
+            return false
         end
     end
     return true
@@ -443,10 +546,8 @@ local function firstStatusBar(frame, depth)
     if type(frame) ~= "table" or isForbidden(frame) or not hasMethod(frame, "GetChildren") then
         return nil
     end
-    local okC, kids = pcall(function()
-        return { frame:GetChildren() }
-    end)
-    if not okC or type(kids) ~= "table" then
+    local kids = packChildren(pcall(frame.GetChildren, frame))
+    if type(kids) ~= "table" then
         return nil
     end
     if depth and depth > 1 then
@@ -469,13 +570,23 @@ local function firstStatusBar(frame, depth)
     return nil
 end
 
--- Width/height may be secret in 16001 combat, so a shown StatusBar is enough here;
--- renderOverlay falls back to 119x12 when the bar can't be measured.
-local function isUsableHealthBar(bar)
-    if type(bar) ~= "table" or not barShown(bar) then
+-- Known Blizzard / modern unit-frame bars: accept if they are a StatusBar and not
+-- forbidden. Do NOT require IsShown/alpha — Forever often secretes those in combat,
+-- and the reliable Forever DoT marker uses the known path without a visibility gate.
+local function isKnownHealthBar(bar)
+    if type(bar) ~= "table" or isForbidden(bar) or isOverlayBar(bar) then
         return false
     end
-    return isStatusBar(bar) or measureWidth(bar) ~= nil
+    return isStatusBar(bar)
+end
+
+-- Deep-search / auto-found bars still need a visibility check so we do not paint
+-- on a hidden absorb strip.
+local function isUsableHealthBar(bar)
+    if not isKnownHealthBar(bar) then
+        return false
+    end
+    return barShown(bar)
 end
 
 local function resolveModernUnitHealthBar(unitFrame, legacyGlobal)
@@ -486,28 +597,28 @@ local function resolveModernUnitHealthBar(unitFrame, legacyGlobal)
             if type(main) == "table" and not isForbidden(main) then
                 local hbc = safeField(main, "HealthBarsContainer")
                 local hbcBar = type(hbc) == "table" and safeField(hbc, "HealthBar") or nil
-                if type(hbc) == "table" and not isForbidden(hbc) and isUsableHealthBar(hbcBar) then
+                if isKnownHealthBar(hbcBar) then
                     return hbcBar
                 end
                 local mainBar = safeField(main, "HealthBar")
-                if isUsableHealthBar(mainBar) then
+                if isKnownHealthBar(mainBar) then
                     return mainBar
                 end
             end
         end
         local ufBar = safeField(unitFrame, "healthbar")
-        if isUsableHealthBar(ufBar) then
+        if isKnownHealthBar(ufBar) then
             return ufBar
         end
         ufBar = safeField(unitFrame, "HealthBar")
-        if isUsableHealthBar(ufBar) then
+        if isKnownHealthBar(ufBar) then
             return ufBar
         end
     end
-    if isUsableHealthBar(legacyGlobal) then
+    if isKnownHealthBar(legacyGlobal) then
         return legacyGlobal
     end
-    if type(unitFrame) == "table" and not isForbidden(unitFrame) and isSafeShown(unitFrame) then
+    if type(unitFrame) == "table" and not isForbidden(unitFrame) then
         return firstStatusBar(unitFrame, 4)
     end
     return nil
@@ -516,64 +627,181 @@ end
 local function getUnitHealthBarAnchor(unit)
     if unit == "target" then
         return resolveModernUnitHealthBar(_G.TargetFrame, _G.TargetFrameHealthBar)
+            or (isKnownHealthBar(_G.TargetFrameHealthBar) and _G.TargetFrameHealthBar)
+            or nil
     elseif unit == "focus" then
         return resolveModernUnitHealthBar(_G.FocusFrame, _G.FocusFrameHealthBar)
+            or (isKnownHealthBar(_G.FocusFrameHealthBar) and _G.FocusFrameHealthBar)
+            or nil
     end
     return nil
 end
 
+local function getBadgeHealthBar(unit)
+    if unit == "target" then
+        if isKnownHealthBar(_G.TargetFrameHealthBar) then
+            return _G.TargetFrameHealthBar
+        end
+        return getUnitHealthBarAnchor("target")
+    elseif unit == "focus" then
+        if isKnownHealthBar(_G.FocusFrameHealthBar) then
+            return _G.FocusFrameHealthBar
+        end
+        return getUnitHealthBarAnchor("focus")
+    end
+    return nil
+end
+
+-- Classic TargetFrame: portrait is on the RIGHT; health/mana sit to its left.
+-- Anchoring beside the portrait keeps the badge on the target chrome (not out
+-- in empty space, and not down on the pet/player frame under it).
+local function getBadgePortrait(unit)
+    local frame, globalPortrait
+    if unit == "target" then
+        frame, globalPortrait = _G.TargetFrame, _G.TargetFramePortrait
+    elseif unit == "focus" then
+        frame, globalPortrait = _G.FocusFrame, _G.FocusFramePortrait
+    else
+        return nil
+    end
+    if type(globalPortrait) == "table" and not isForbidden(globalPortrait) then
+        return globalPortrait
+    end
+    if type(frame) ~= "table" or isForbidden(frame) then
+        return nil
+    end
+    local p = safeField(frame, "portrait")
+    if type(p) == "table" and not isForbidden(p) then
+        return p
+    end
+    local container = safeField(frame, "TargetFrameContainer")
+    if type(container) == "table" then
+        p = safeField(container, "Portrait")
+        if type(p) == "table" and not isForbidden(p) then
+            return p
+        end
+    end
+    return nil
+end
+
+local function placeDefaultBesideHealth(badge, unit)
+    local healthBar = getBadgeHealthBar(unit)
+    if healthBar then
+        badge:ClearAllPoints()
+        if pcall(badge.SetPoint, badge, "RIGHT", healthBar, "LEFT", -2, 0) then
+            badge.anchorMode = "healthbar"
+            badge.anchorFrame = healthBar
+            return true
+        end
+    end
+    local portrait = getBadgePortrait(unit)
+    if portrait then
+        badge:ClearAllPoints()
+        if pcall(badge.SetPoint, badge, "RIGHT", portrait, "LEFT", -4, 8) then
+            badge.anchorMode = "portrait"
+            badge.anchorFrame = portrait
+            return true
+        end
+    end
+    local unitFrame = (unit == "target") and _G.TargetFrame or (unit == "focus" and _G.FocusFrame) or nil
+    if type(unitFrame) == "table" and not isForbidden(unitFrame) then
+        badge:ClearAllPoints()
+        if pcall(badge.SetPoint, badge, "RIGHT", unitFrame, "LEFT", -2, 8) then
+            badge.anchorMode = "unitframe"
+            badge.anchorFrame = unitFrame
+            return true
+        end
+    end
+    badge:ClearAllPoints()
+    if unit == "focus" then
+        badge:SetPoint("CENTER", UIParent, "CENTER", -160, -172)
+    else
+        badge:SetPoint("CENTER", UIParent, "CENTER", -160, -140)
+    end
+    badge.anchorMode = "fallback"
+    badge.anchorFrame = nil
+    return true
+end
+
+-- Freestanding movable badge. Once the user places it (userMoved), paint never
+-- re-binds it to the health bar. Reset clears saved coords and snaps beside the bar.
 local function anchorBadge(badge, unit, force)
+    if not badge then
+        return false
+    end
+    if badge._xidDragging then
+        return true
+    end
+    if UI.moverUnlocked and not force then
+        return true
+    end
+
     local saved = getSavedPos(unit)
     if saved and saved.userMoved == true then
         if force or badge.anchorMode ~= "saved" then
-            badge:ClearAllPoints()
-            badge:SetPoint(saved.point, UIParent, saved.relativePoint, saved.x, saved.y)
-            badge.anchorMode = "saved"
+            return applySavedPos(badge, saved)
         end
         return true
     end
 
-    -- Default: flush left of TargetFrameHealthBar (RIGHT -> TargetFrameHealthBar, LEFT, -6, 0).
-    local healthBar = getUnitHealthBarAnchor(unit)
-    if healthBar then
-        if force or badge.anchorMode ~= "healthbar" then
-            badge:ClearAllPoints()
-            if pcall(badge.SetPoint, badge, "RIGHT", healthBar, "LEFT", -6, 0) then
-                badge.anchorMode = "healthbar"
-                return true
-            end
-        else
-            return true
-        end
-    end
-
-    -- Fallback: flush left of TargetFrame / FocusFrame (RIGHT -> TargetFrame, LEFT, -4, -4).
-    local unitFrame = (unit == "target") and _G.TargetFrame or (unit == "focus" and _G.FocusFrame) or nil
-    if isSafeShown(unitFrame) then
-        if force or badge.anchorMode ~= "unitframe" then
-            badge:ClearAllPoints()
-            if pcall(badge.SetPoint, badge, "RIGHT", unitFrame, "LEFT", -4, -4) then
-                badge.anchorMode = "unitframe"
-                return true
-            end
-        else
-            return true
-        end
-    end
-
-    if force or badge.anchorMode ~= "fallback" then
-        badge:ClearAllPoints()
-        if unit == "focus" then
-            badge:SetPoint("CENTER", UIParent, "CENTER", -160, -172)
-        else
-            badge:SetPoint("CENTER", UIParent, "CENTER", -160, -140)
-        end
-        badge.anchorMode = "fallback"
+    local hb = getBadgeHealthBar(unit)
+    if force or badge.anchorMode ~= "healthbar" or badge.anchorFrame ~= hb then
+        return placeDefaultBesideHealth(badge, unit)
     end
     return true
 end
 
+function UI.SavePositionFromFrame(badge)
+    local db = State.db
+    if not db then
+        return
+    end
+    local valid = captureAbsolutePos(badge)
+    if valid then
+        db.pos = valid
+        if badge then
+            badge.anchorMode = "saved"
+        end
+        local xui = _G.XiusUI or _G.XiusCore
+        if xui and xui.Movers and xui.Movers.SyncSavedPosition then
+            pcall(xui.Movers.SyncSavedPosition, xui.Movers, "XiusItsDead",
+                valid.point, valid.relativePoint, valid.x, valid.y)
+        end
+    end
+end
+
+function UI.SaveFocusPositionFromFrame(badge)
+    local db = State.db
+    if not db then
+        return
+    end
+    local valid = captureAbsolutePos(badge)
+    if valid then
+        db.focusPos = valid
+        if badge then
+            badge.anchorMode = "saved"
+        end
+    end
+end
+
 function UI.SavePosition(point, relativePoint, x, y)
+    local badge = UI.badges.target
+    if badge then
+        local live = captureAbsolutePos(badge)
+        if live then
+            local db = State.db
+            if db then
+                db.pos = live
+                badge.anchorMode = "saved"
+            end
+            local xui = _G.XiusUI or _G.XiusCore
+            if xui and xui.Movers and xui.Movers.SyncSavedPosition then
+                pcall(xui.Movers.SyncSavedPosition, xui.Movers, "XiusItsDead",
+                    live.point, live.relativePoint, live.x, live.y)
+            end
+            return
+        end
+    end
     local db = State.db
     if not db then
         return
@@ -587,7 +815,6 @@ function UI.SavePosition(point, relativePoint, x, y)
     })
     if valid then
         db.pos = valid
-        local badge = UI.badges.target
         if badge then
             badge.anchorMode = "saved"
         end
@@ -607,15 +834,17 @@ function UI.ResetPosition(quiet)
     local badge = UI.badges.target
     if badge then
         badge.anchorMode = nil
-        anchorBadge(badge, "target", true)
+        badge.anchorFrame = nil
+        placeDefaultBesideHealth(badge, "target")
     end
     local focusBadge = UI.badges.focus
     if focusBadge then
         focusBadge.anchorMode = nil
-        anchorBadge(focusBadge, "focus", true)
+        focusBadge.anchorFrame = nil
+        placeDefaultBesideHealth(focusBadge, "focus")
     end
     if not quiet and Fn.Print then
-        Fn.Print("Frame position reset to default.")
+        Fn.Print("Frame position reset. Unlock Frames to drag it anywhere.")
     end
 end
 
@@ -638,11 +867,32 @@ function UI.OnMoverUnlock(unlocked)
     if UI.moverUnlocked then
         badge:EnableMouse(true)
         badge:SetMovable(true)
+        if badge.RegisterForDrag then
+            badge:RegisterForDrag("LeftButton")
+        end
         if not getSavedPos("target") then
             anchorBadge(badge, "target", true)
         end
+        local focusBadge = UI.badges.focus
+        if focusBadge then
+            focusBadge:EnableMouse(true)
+            focusBadge:SetMovable(true)
+            if focusBadge.RegisterForDrag then
+                focusBadge:RegisterForDrag("LeftButton")
+            end
+        end
     else
         badge:EnableMouse(false)
+        if badge.RegisterForDrag then
+            badge:RegisterForDrag()
+        end
+        local focusBadge = UI.badges.focus
+        if focusBadge then
+            focusBadge:EnableMouse(false)
+            if focusBadge.RegisterForDrag then
+                focusBadge:RegisterForDrag()
+            end
+        end
     end
     UI.Paint()
 end
@@ -663,8 +913,8 @@ function UI.RegisterMover()
         "XiusItsDead",
         badge,
         "It's Dead (TTK)",
-        function(unlocked)
-            UI.OnMoverUnlock(unlocked)
+        function(u)
+            UI.OnMoverUnlock(u)
         end,
         function()
             UI.ResetPosition(false)
@@ -704,17 +954,11 @@ local function applyAccessibleStyle(badge, secs, pct, inAlert, unit, isPreview, 
     local alertActive = (inAlert == true) and showAlert
 
     local ttkStr = UI.FormatTTK(secs, showTenths)
-    badge.bg:SetShown(showTTK)
-    for i = 1, #badge.edges do
-        badge.edges[i]:SetShown(showTTK)
-    end
     local baseLabel = showTTK and ("TTK " .. ttkStr) or ""
-    if badge.lastLabel ~= baseLabel then
+    local baseChanged = (badge.lastLabel ~= baseLabel)
+    if baseChanged then
         badge.lastLabel = baseLabel
         badge.text:SetText(baseLabel)
-        local okW, tw = pcall(badge.text.GetStringWidth, badge.text)
-        local w = (okW and isSafeNum(tw)) and max(58, floor(tw + 14)) or 70
-        badge:SetSize(w, 20)
     end
 
     if alertActive then
@@ -726,19 +970,43 @@ local function applyAccessibleStyle(badge, secs, pct, inAlert, unit, isPreview, 
         else
             alertLabel = "IT'S DEAD!"
         end
-        if badge.lastAlertLabel ~= alertLabel then
+        local alertChanged = (badge.lastAlertLabel ~= alertLabel)
+        if alertChanged then
             badge.lastAlertLabel = alertLabel
             badge.alertText:SetText(alertLabel)
+        end
+        if alertChanged or badge.lastStyleMode ~= "alert" then
+            badge.lastStyleMode = "alert"
             local okW, tw = pcall(badge.alertText.GetStringWidth, badge.alertText)
             local aw = (okW and isSafeNum(tw)) and max(102, floor(tw + 16)) or 114
-            badge.alertLayer:SetSize(aw, 22)
+            -- Badge owns the visual size so Unlock Frames highlight matches IT'S DEAD.
+            badge:SetSize(aw, 22)
+            badge.alertLayer:ClearAllPoints()
+            badge.alertLayer:SetAllPoints(badge)
+            badge.alertLayer:SetAlpha(1)
+            badge.alertLayer:Show()
+            badge.bg:Hide()
+            for i = 1, #badge.edges do
+                badge.edges[i]:Hide()
+            end
+            badge.text:SetAlpha(0)
         end
-        badge.alertLayer:SetAlpha(1)
-        badge.alertLayer:Show()
         setAlertPulse(badge, pulseOn)
     else
         setAlertPulse(badge, false)
-        badge.alertLayer:Hide()
+        local targetMode = showTTK and "ttk_show" or "ttk_hide"
+        if baseChanged or badge.lastStyleMode ~= targetMode then
+            badge.lastStyleMode = targetMode
+            badge.alertLayer:Hide()
+            badge.text:SetAlpha(1)
+            badge.bg:SetShown(showTTK)
+            for i = 1, #badge.edges do
+                badge.edges[i]:SetShown(showTTK)
+            end
+            local okW, tw = pcall(badge.text.GetStringWidth, badge.text)
+            local w = (okW and isSafeNum(tw)) and max(58, floor(tw + 14)) or 70
+            badge:SetSize(w, 20)
+        end
     end
 
     if alertActive and not isPreview and db and db.ExecuteSound == true and PlaySound then
@@ -761,7 +1029,7 @@ local function applyAccessibleStyle(badge, secs, pct, inAlert, unit, isPreview, 
     end
 end
 
--- Renders 16001 protected-health secret TTK string + curve-driven alert layer alpha safely.
+-- Renders protected-health secret TTK string + curve-driven alert layer alpha safely.
 local function applyProtectedStyle(badge, st)
     local db = State.db
     local showTTK = (not db) or (db.ShowTTK ~= false)
@@ -771,11 +1039,7 @@ local function applyProtectedStyle(badge, st)
     -- Never compare secret strings or do math on secret GetStringWidth().
     badge.lastLabel = nil
     badge.lastAlertLabel = nil
-    badge:SetSize(78, 20)
-    badge.bg:SetShown(showTTK)
-    for i = 1, #badge.edges do
-        badge.edges[i]:SetShown(showTTK)
-    end
+    badge.lastStyleMode = nil
     if showTTK and st.secretTTKText ~= nil then
         if not pcall(badge.text.SetText, badge.text, st.secretTTKText) then
             badge.text:SetText("TTK --")
@@ -787,6 +1051,14 @@ local function applyProtectedStyle(badge, st)
     end
 
     if showAlert and st.hasActivePlayerDoT and st.secretAlertAlpha ~= nil then
+        badge.text:SetAlpha(1)
+        badge.bg:SetShown(showTTK)
+        for i = 1, #badge.edges do
+            badge.edges[i]:SetShown(showTTK)
+        end
+        badge:SetSize(82, 20)
+        badge.alertLayer:ClearAllPoints()
+        badge.alertLayer:SetPoint("CENTER", badge, "CENTER", 0, 0)
         badge.alertLayer:SetSize(118, 22)
         if st.secretAlertText ~= nil then
             if not pcall(badge.alertText.SetText, badge.alertText, st.secretAlertText) then
@@ -804,6 +1076,12 @@ local function applyProtectedStyle(badge, st)
             badge.alertLayer:Hide()
         end
     else
+        badge.text:SetAlpha(1)
+        badge.bg:SetShown(showTTK)
+        for i = 1, #badge.edges do
+            badge.edges[i]:SetShown(showTTK)
+        end
+        badge:SetSize(78, 20)
         setAlertPulse(badge, false)
         badge.alertLayer:Hide()
     end
@@ -892,7 +1170,7 @@ local function createBar()
     sb:SetMinMaxValues(0, 1)
     sb:SetValue(0)
     sb:SetStatusBarTexture(WHITE)
-    sb:SetStatusBarColor(0, 0, 0, 0)
+    sb:SetStatusBarColor(1.0, 0.72, 0.12, 0.85)
     if sb.SetReverseFill then
         sb:SetReverseFill(false)
     end
@@ -903,6 +1181,7 @@ local function createBar()
     coverSpan(fill, span)
     fill:SetTexture(WHITE)
     fill:SetVertexColor(1.0, 0.72, 0.12, 0.85)
+    fill:Hide()
 
     local stripe = sb:CreateTexture(nil, "OVERLAY", nil, 2)
     coverSpan(stripe, span)
@@ -914,6 +1193,18 @@ local function createBar()
     crimson:SetTexture(WHITE)
     crimson:SetVertexColor(0.95, 0.15, 0.25, 0.90)
     crimson:SetAlpha(0)
+
+    local edge = sb:CreateTexture(nil, "OVERLAY", nil, 4)
+    edge:SetTexture(WHITE)
+    edge:SetWidth(2)
+    if span then
+        edge:SetPoint("TOPRIGHT", span, "TOPRIGHT", 1, 0)
+        edge:SetPoint("BOTTOMRIGHT", span, "BOTTOMRIGHT", 1, 0)
+    else
+        edge:SetPoint("TOPRIGHT", sb, "TOPRIGHT", 0, 0)
+        edge:SetPoint("BOTTOMRIGHT", sb, "BOTTOMRIGHT", 0, 0)
+    end
+    edge:SetVertexColor(1.0, 0.96, 0.72, 0.98)
 
     local lethal = CreateFrame("StatusBar", nil, bar)
     lethal:EnableMouse(false)
@@ -929,6 +1220,7 @@ local function createBar()
     bar.fill = fill
     bar.stripe = stripe
     bar.crimson = crimson
+    bar.edge = edge
     bar.lethal = lethal
     bar.pulse = makePulse(crimson)
     bar.isFatal = nil
@@ -1019,10 +1311,8 @@ local function topShownLayer(root)
             end
         end
         if depth < 6 and hasMethod(frame, "GetChildren") then
-            local okC, kids = pcall(function()
-                return { frame:GetChildren() }
-            end)
-            if okC and type(kids) == "table" then
+            local kids = packChildren(pcall(frame.GetChildren, frame))
+            if type(kids) == "table" then
                 for i = 1, #kids do
                     if visited > 300 then
                         break
@@ -1199,41 +1489,55 @@ end
 
 -- Returns healthBar, hostFrame (widgets parent), matchStrata.
 -- matchStrata=true for custom/auto bars that may sit in their own frame strata.
+-- When a plate addon parks its unitFrame on UIParent (not under the Blizzard plate),
+-- the host must be that unitFrame or the fill draws under the custom bar.
 local function lookupPlateBar(plate)
     if type(plate) ~= "table" or isForbidden(plate) then
         return nil, nil, false
     end
-    local host = plate
-    local uf = safeField(plate, "unitFrame") or safeField(plate, "UnitFrame")
-    local hb = barFromFrame(uf)
-    if hb then
-        return hb, host, false
+    local blizzardUF = safeField(plate, "UnitFrame")
+    local altUF = safeField(plate, "unitFrame")
+    -- Custom unitFrame (not Blizzard's): parent overlay to it and match its strata.
+    if type(altUF) == "table" and altUF ~= blizzardUF and not isForbidden(altUF) then
+        local hb = barFromFrame(altUF) or firstStatusBar(altUF, 2)
+        if hb then
+            return hb, altUF, true
+        end
+    end
+    local hb = barFromFrame(blizzardUF)
+    if hb and barShown(hb) then
+        return hb, plate, false
     end
     hb = barFromFrame(plate)
-    if hb then
-        return hb, host, false
+    if hb and barShown(hb) then
+        return hb, plate, false
     end
-    -- Side-attached custom plate visual hanging off the Blizzard plate.
+    -- Side-attached custom plate visual hanging off the Blizzard plate / WorldFrame.
     local tp = safeField(plate, "TPFrame")
-    if type(tp) == "table" then
+    if type(tp) == "table" and not isForbidden(tp) then
         hb = barFromFrame(tp)
         if hb then
-            return hb, host, true
+            return hb, plate, true
         end
     end
     local found = searchHealthBar(plate, 4)
     if found then
-        return found, host, true
+        return found, plate, true
     end
-    if type(uf) == "table" then
-        hb = firstStatusBar(uf, 2)
+    if type(blizzardUF) == "table" then
+        hb = firstStatusBar(blizzardUF, 2)
         if hb then
-            return hb, host, false
+            return hb, plate, false
+        end
+        -- Hidden Blizzard bar still usable as last resort (scale/points).
+        hb = barFromFrame(blizzardUF)
+        if hb then
+            return hb, plate, false
         end
     end
     hb = firstStatusBar(plate, 2)
     if hb then
-        return hb, host, true
+        return hb, plate, true
     end
     return nil, nil, false
 end
@@ -1252,8 +1556,11 @@ local function resolvePlateHealthBar(unit)
     end
     local now = GetTime()
     local entry = UI.plateHosts[unit]
+    -- Custom hosts may live on UIParent, so do not require isUnderPlate for matchStrata bars.
     local cacheOk = entry and entry.plate == plate and type(entry.hb) == "table"
-        and barShown(entry.hb) and isUnderPlate(entry.hb, plate)
+        and not isForbidden(entry.hb)
+        and (entry.matchStrata or isUnderPlate(entry.hb, plate))
+        and (entry.matchStrata or barShown(entry.hb) or isKnownHealthBar(entry.hb))
     local age = entry and isSafeNum(entry.at) and (now - entry.at) or 999
     if cacheOk and age < UI.PLATE_RESCAN then
         return entry.hb, entry.host or plate, entry.matchStrata and true or false
@@ -1401,7 +1708,15 @@ end
 --   fatal == nil        : secretAlpha (C++ curve) drives crimson alpha
 local function applyBarStyle(bar, fatal, secretAlpha)
     local crimson = bar.crimson
+    local sb = bar.sb
+    local edge = bar.edge
     if fatal == nil and secretAlpha ~= nil then
+        if sb and sb.SetStatusBarColor then
+            pcall(sb.SetStatusBarColor, sb, 1.0, 0.72, 0.12, 0.85)
+        end
+        if edge then
+            edge:SetVertexColor(1.0, 0.96, 0.72, 0.98)
+        end
         if pcall(crimson.SetAlpha, crimson, secretAlpha) then
             bar.isFatal = "curve"
             if bar.pulse and not bar.pulse:IsPlaying() then
@@ -1411,6 +1726,20 @@ local function applyBarStyle(bar, fatal, secretAlpha)
         end
     end
     fatal = (fatal == true)
+    if sb and sb.SetStatusBarColor then
+        if fatal then
+            pcall(sb.SetStatusBarColor, sb, 0.95, 0.15, 0.25, 0.90)
+        else
+            pcall(sb.SetStatusBarColor, sb, 1.0, 0.72, 0.12, 0.85)
+        end
+    end
+    if edge then
+        if fatal then
+            edge:SetVertexColor(1.0, 0.35, 0.40, 1.0)
+        else
+            edge:SetVertexColor(1.0, 0.96, 0.72, 0.98)
+        end
+    end
     if bar.isFatal == fatal then
         return
     end
@@ -1476,7 +1805,7 @@ local function renderOverlay(store, key, hb, hostFrame, dotDmg, scaleMax, curHP,
     -- bar width is often secret, and a fallback width paints off the real bar.
     local sb = bar.sb or bar
     pcall(sb.SetFrameStrata, sb, strata)
-    pcall(sb.SetFrameLevel, sb, level)
+    pcall(sb.SetFrameLevel, sb, level + 1)
     pcall(sb.SetAlpha, sb, 1)
     if sb.SetReverseFill then
         pcall(sb.SetReverseFill, sb, false)
@@ -1506,7 +1835,7 @@ local function renderOverlay(store, key, hb, hostFrame, dotDmg, scaleMax, curHP,
     local lethal = bar.lethal
     if lethal and curHP ~= nil then
         pcall(lethal.SetAllPoints, lethal, bar)
-        pcall(lethal.SetFrameLevel, lethal, level + 1)
+        pcall(lethal.SetFrameLevel, lethal, level + 2)
         pcall(lethal.SetMinMaxValues, lethal, 0, curHP)
         pcall(lethal.SetValue, lethal, dotDmg)
         lethal:Show()
@@ -1527,6 +1856,15 @@ local function renderOverlay(store, key, hb, hostFrame, dotDmg, scaleMax, curHP,
     end
     bar.mode = mode
     applyBarStyle(bar, fatal, secretAlpha)
+    if bar.fill then
+        bar.fill:Hide()
+    end
+    if bar.stripe then
+        bar.stripe:Show()
+    end
+    if bar.edge then
+        bar.edge:Show()
+    end
     sb:Show()
     bar:Show()
     return true
@@ -1559,11 +1897,14 @@ function UI.PaintNameplate(unit, now)
     if exactCur ~= nil then
         fatal = dotDmg >= exactCur
     end
-    return renderOverlay(UI.plateBars, unit, hb, host, dotDmg, scaleMax, scaleCur, fatal, nil, {
-        parent = host,
-        matchStrata = matchStrata,
-        isPlate = true,
-    })
+    local plateOpts = UI._plateOpts
+    if not plateOpts then
+        plateOpts = { isPlate = true }
+        UI._plateOpts = plateOpts
+    end
+    plateOpts.parent = host
+    plateOpts.matchStrata = matchStrata
+    return renderOverlay(UI.plateBars, unit, hb, host, dotDmg, scaleMax, scaleCur, fatal, nil, plateOpts)
 end
 
 function UI.PaintNameplates(now)
@@ -1618,10 +1959,12 @@ function UI.PaintUnitBar(unit, now)
         secretAlpha = st.secretAlertAlpha
     end
     local hostFrame = (unit == "focus") and _G.FocusFrame or _G.TargetFrame
-    return renderOverlay(UI.frameBars, unit, hb, hostFrame, dotDmg, scaleMax, scaleCur, fatal, secretAlpha, {
-        parent = UIParent,
-        isPlate = false,
-    })
+    local unitOpts = UI._unitOpts
+    if not unitOpts then
+        unitOpts = { parent = UIParent, isPlate = false }
+        UI._unitOpts = unitOpts
+    end
+    return renderOverlay(UI.frameBars, unit, hb, hostFrame, dotDmg, scaleMax, scaleCur, fatal, secretAlpha, unitOpts)
 end
 
 function UI.PaintUnitBars(now)
@@ -1665,7 +2008,7 @@ function UI.GetOverlayDebug(unit)
     if okW and isSafeNum(w) then
         width = w
     end
-    return (okS and shown == true), width, bar.mode or "none"
+    return (okS and not isSecretVal(shown) and shown == true), width, bar.mode or "none"
 end
 
 -- Health fraction for `unit`:
@@ -1693,7 +2036,7 @@ end
 -- Self-Contained 10-Second Simulation Dry Run (Aborts on Combat)
 ---------------------------------------------------------------------------
 
-local function simOnUpdate()
+local function simOnUpdate(_, dt)
     if not UI.simActive then
         simDriver:SetScript("OnUpdate", nil)
         simDriver:Hide()
@@ -1702,6 +2045,16 @@ local function simOnUpdate()
     if InCombatLockdown and InCombatLockdown() then
         UI.StopSimulation(true)
         return
+    end
+    if dt ~= nil then
+        if isSecretVal(dt) or type(dt) ~= "number" then
+            return
+        end
+        UI._simAcc = (UI._simAcc or 0) + dt
+        if UI._simAcc < 0.05 then
+            return
+        end
+        UI._simAcc = 0
     end
     local elapsed = GetTime() - (UI.simStart or 0)
     if elapsed >= UI.simDuration then
@@ -1725,20 +2078,25 @@ local function simOnUpdate()
         -- Percent-scale StatusBar: max=100, value=remaining DoT % of a full bar.
         local hb = getUnitHealthBarAnchor("target")
         if hb then
-            renderOverlay(UI.frameBars, "target", hb, _G.TargetFrame, simDotRem, 100, simPct, isItsDead, nil, {
-                parent = UIParent,
-                isPlate = false,
-            })
+            local simUnitOpts = UI._simUnitOpts
+            if not simUnitOpts then
+                simUnitOpts = { parent = UIParent, isPlate = false }
+                UI._simUnitOpts = simUnitOpts
+            end
+            renderOverlay(UI.frameBars, "target", hb, _G.TargetFrame, simDotRem, 100, simPct, isItsDead, nil, simUnitOpts)
         else
             releaseBar(UI.frameBars, "target")
         end
         local phb, phost, pMatch = resolvePlateHealthBar("target")
         if phb then
-            renderOverlay(UI.plateBars, "target", phb, phost, simDotRem, 100, simPct, isItsDead, nil, {
-                parent = phost,
-                matchStrata = pMatch,
-                isPlate = true,
-            })
+            local simPlateOpts = UI._simPlateOpts
+            if not simPlateOpts then
+                simPlateOpts = { isPlate = true }
+                UI._simPlateOpts = simPlateOpts
+            end
+            simPlateOpts.parent = phost
+            simPlateOpts.matchStrata = pMatch
+            renderOverlay(UI.plateBars, "target", phb, phost, simDotRem, 100, simPct, isItsDead, nil, simPlateOpts)
         else
             releaseBar(UI.plateBars, "target")
         end

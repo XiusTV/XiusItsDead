@@ -1,5 +1,5 @@
 --[[
-    Xius It's Dead — Options (Forever 16001)
+    Xius It's Dead — Options
     Clean XiusCore settings module for the standalone UIParent TTK badge.
 ]]
 
@@ -136,12 +136,12 @@ local function BuildSimulateTab(api)
     end, "Counts down 10.0s to 0.0s with a 12s DoT and triggers crimson 'IT'S DEAD!' when simulated DoTs become lethal. Aborts in combat.")
 
     api:AddSection("Position & Defaults")
-    api:AddButtonRow("Reset frame anchor to default", "Reset Position", function()
+    api:AddButtonRow("Reset movable TTK frame to default", "Reset Position", function()
         if ns.UI and ns.UI.ResetPosition then
             ns.UI.ResetPosition(false)
         end
         Apply()
-    end, "Resets the badge flush left of TargetFrame's health bar.")
+    end, "Unlock Frames in Xius Core, then drag the TTK / IT'S DEAD badge anywhere. Reset snaps it back beside the target health bar.")
     api:AddButtonRow("Restore all defaults", "Reset All", function()
         Fn.ResetAll()
         RefreshPage()
@@ -261,10 +261,13 @@ end
 
 local waiter = CreateFrame("Frame")
 waiter:RegisterEvent("ADDON_LOADED")
-waiter:SetScript("OnEvent", function(_, _, name)
+waiter:SetScript("OnEvent", function(self, _, name)
     if name == "XiusCore" or name == addonName then
         if CoreLoaded() then
             Options.Setup()
+            if Options.ready then
+                self:UnregisterEvent("ADDON_LOADED")
+            end
         end
     end
 end)
