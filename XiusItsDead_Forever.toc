@@ -1,0 +1,17 @@
+## Interface: 16001
+## Title: |cffFFD100Xius|r It's Dead
+## Notes: Secret-safe TTK (12s regression window), Target-frame + Nameplate DoT StatusBar marker, and "IT'S DEAD!" alert for World of Warcraft: Forever. Type /xdead
+## Author: Xius
+## Version: 2.7.0
+## IconTexture: Interface\Icons\Spell_Shadow_DeathCoil
+## SavedVariables: XiusItsDeadDB
+## LoadSavedVariablesFirst: 1
+## Group: XiusCore
+## X-Part-Of: XiusCore
+## Dependencies: XiusCore
+## DefaultState: enabled
+
+Core.lua
+Engine.lua
+Overlays.lua
+Options.lua

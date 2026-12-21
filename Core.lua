@@ -23,7 +23,7 @@ local Fn = ns.Fn
 
 Const.ADDON = addonName
 Const.TITLE = "Xius It's Dead"
-Const.VERSION = "2.6.0"
+Const.VERSION = "2.7.0"
 Const.DB_VERSION = 12
 Const.UPDATE_INTERVAL = 0.25
 Const.LERP_SPEED = 18
