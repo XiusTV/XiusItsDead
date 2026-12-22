@@ -68,10 +68,12 @@ Engine.plates = Engine.plates or {}
 Engine.playerGUID = nil
 Engine.inCombat = false
 
+---@secret-guard v is-secret
 local function isSecretVal(v)
     return Fn.IsSecret(v)
 end
 
+---@secret-guard t is-secret
 local function isSecretTable(t)
     if type(t) ~= "table" then
         return false
@@ -87,6 +89,7 @@ local function isSecretTable(t)
     return false
 end
 
+---@secret-guard v accessible
 local function isSafeNum(v)
     if isSecretVal(v) or type(v) ~= "number" then
         return false
@@ -97,6 +100,7 @@ local function isSafeNum(v)
     return true
 end
 
+---@secret-guard v accessible
 local function isSafeStr(v)
     if isSecretVal(v) or type(v) ~= "string" then
         return false
@@ -470,7 +474,7 @@ local function evaluateProtectedUnit(unit, st, now, dotDmg, dotCount)
             end
 
             local okSec, secretSec = pcall(UnitHealthPercent, unit, true, ttkCurve)
-            if okSec and secretSec ~= nil and C_StringUtil and type(C_StringUtil.RoundToNearestString) == "function" then
+            if okSec and secretSec and C_StringUtil and type(C_StringUtil.RoundToNearestString) == "function" then
                 local okR, rounded = pcall(C_StringUtil.RoundToNearestString, secretSec)
                 if okR and rounded ~= nil then
                     roundedSec = rounded
@@ -510,7 +514,7 @@ local function evaluateProtectedUnit(unit, st, now, dotDmg, dotCount)
                     alertCurve:AddPoint(1, 0)
                 end
                 local okA, secretAlpha = pcall(UnitHealthPercent, unit, true, alertCurve)
-                if okA and secretAlpha ~= nil then
+                if okA and secretAlpha then
                     st.secretAlertAlpha = secretAlpha
                     if not st.secretAlertText then
                         st.secretAlertText = "IT'S DEAD!"
@@ -618,7 +622,7 @@ local function readSpellDescription(spellID)
     end
     -- 1. Live spellbook tooltip via C_TooltipInfo (includes AP/SP/talents/ranks).
     local tipText = readTooltipInfoText(spellID)
-    if isSafeStr(tipText) and tipText:find("damage", 1, true) then
+    if tipText and isSafeStr(tipText) and tipText:find("damage", 1, true) then
         return tipText
     end
     -- 2. Direct C_Spell.GetSpellDescription.

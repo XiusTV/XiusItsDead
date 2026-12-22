@@ -54,6 +54,7 @@ UI.simDotDuration = 12.0
 local simDriver = CreateFrame("Frame")
 simDriver:Hide()
 
+---@secret-guard v is-secret
 local function isSecretVal(v)
     return Fn.IsSecret(v)
 end
@@ -113,6 +114,7 @@ local function safeField(frame, key)
     return value
 end
 
+---@secret-guard v accessible
 local function isSafeNum(v)
     if isSecretVal(v) or type(v) ~= "number" then
         return false
@@ -1562,12 +1564,12 @@ local function resolvePlateHealthBar(unit)
         and (entry.matchStrata or isUnderPlate(entry.hb, plate))
         and (entry.matchStrata or barShown(entry.hb) or isKnownHealthBar(entry.hb))
     local age = entry and isSafeNum(entry.at) and (now - entry.at) or 999
-    if cacheOk and age < UI.PLATE_RESCAN then
+    if entry and cacheOk and age < UI.PLATE_RESCAN then
         return entry.hb, entry.host or plate, entry.matchStrata and true or false
     end
     -- Soft re-scan: keep cache if still valid but older than interval (delayed custom bars).
     local hb, host, matchStrata = lookupPlateBar(plate)
-    if not hb and cacheOk then
+    if not hb and entry and cacheOk then
         return entry.hb, entry.host or plate, entry.matchStrata and true or false
     end
     if hb then
@@ -1935,7 +1937,7 @@ function UI.PaintUnitBar(unit, now)
         return false
     end
     local db = State.db
-    if not overlaysAllowed() or not Engine or not Engine.GetDoTInfo or (unit == "focus" and db.trackFocus ~= true) then
+    if not overlaysAllowed() or not Engine or not Engine.GetDoTInfo or (unit == "focus" and (not db or db.trackFocus ~= true)) then
         releaseBar(UI.frameBars, unit)
         return false
     end
