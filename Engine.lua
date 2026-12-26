@@ -1469,24 +1469,35 @@ function Engine.ComputeRemainingDoTDamage(unit, now)
     scanList = unitDotList(unit)
     Engine.PruneUnitDots(unit, now)
 
-    -- 1. Centralized XiusCore AuraCache for "target" (no duplicate scan when it has data).
+    -- 1. Centralized XiusCore AuraCache (one scan per unit; empty lists still count as a hit).
     local cacheHit = false
-    if unit == "target" and XiusCore and XiusCore.UseService then
+    if XiusCore and XiusCore.UseService then
         local ac = State.auraCache
         if ac == nil then
             ac = XiusCore:UseService("AuraCache") or false
             State.auraCache = ac
         end
-        if ac and ac.GetTargetPlayerDebuffs then
-            local okL, list = pcall(ac.GetTargetPlayerDebuffs, ac)
-            if okL and type(list) == "table" and not isSecretTable(list) then
-                for i = 1, #list do
-                    local aura = list[i]
-                    if type(aura) == "table" and not isSecretTable(aura) then
-                        pcall(scanAuraEntry, unit, aura, now)
-                    end
+        if ac then
+            if platesEnabled() and ac.EnableNameplateAuras then
+                pcall(ac.EnableNameplateAuras, ac)
+            end
+            local getter = ac.GetUnitPlayerDebuffs or ac.GetTargetPlayerDebuffs
+            if getter then
+                local okL, list
+                if ac.GetUnitPlayerDebuffs then
+                    okL, list = pcall(ac.GetUnitPlayerDebuffs, ac, unit)
+                elseif unit == "target" then
+                    okL, list = pcall(ac.GetTargetPlayerDebuffs, ac)
                 end
-                cacheHit = scanCount > 0
+                if okL and type(list) == "table" and not isSecretTable(list) then
+                    for i = 1, #list do
+                        local aura = list[i]
+                        if type(aura) == "table" and not isSecretTable(aura) then
+                            pcall(scanAuraEntry, unit, aura, now)
+                        end
+                    end
+                    cacheHit = true
+                end
             end
         end
     end
@@ -2484,7 +2495,60 @@ function Engine.OnLogin()
     events:RegisterEvent("PLAYER_ENTERING_WORLD")
     events:RegisterEvent("NAME_PLATE_UNIT_ADDED")
     events:RegisterEvent("NAME_PLATE_UNIT_REMOVED")
-    events:RegisterEvent("UNIT_AURA")
+    local auraUnits = Engine._auraUnits
+    if not auraUnits then
+        auraUnits = { "target", "focus" }
+        for i = 1, 40 do
+            auraUnits[#auraUnits + 1] = "nameplate" .. i
+        end
+        Engine._auraUnits = auraUnits
+    end
+    local coreAuraBound = false
+    if type(core) == "table" and type(core.RegisterCallback) == "function" then
+        core:RegisterCallback("XIUS_UNIT_AURA_UPDATED", Engine, function(_, unit)
+            if not isSafeStr(unit) or (ns.UI and ns.UI.simActive) then
+                return
+            end
+            if unit == "target" or unit == "focus" then
+                if Engine.SampleUnit(unit, GetTime()) then
+                    syncTicker()
+                end
+                if ns.UI and ns.UI.Paint then
+                    ns.UI.Paint()
+                end
+                if barsEnabled() and ns.UI and ns.UI.PaintUnitBar then
+                    ns.UI.PaintUnitBar(unit, GetTime())
+                    syncTicker()
+                end
+            end
+            if platesEnabled() and Engine.plates[unit] and ns.UI and ns.UI.PaintNameplate then
+                ns.UI.PaintNameplate(unit, GetTime())
+                syncTicker()
+            end
+        end)
+        core:RegisterCallback("XIUS_TARGET_CHANGED", Engine, function()
+            if Engine.SampleUnit("target", GetTime()) then
+                syncTicker()
+            end
+        end)
+        if core.UseService then
+            local ac = core:UseService("AuraCache")
+            if ac and ac.EnableNameplateAuras then
+                pcall(ac.EnableNameplateAuras, ac)
+                coreAuraBound = true
+            end
+        end
+    end
+    if not coreAuraBound then
+        if events.RegisterUnitEvent then
+            local ok = pcall(events.RegisterUnitEvent, events, "UNIT_AURA", unpack(auraUnits))
+            if not ok then
+                events:RegisterEvent("UNIT_AURA")
+            end
+        else
+            events:RegisterEvent("UNIT_AURA")
+        end
+    end
     safeRegisterUnitEvent(events, "UNIT_HEALTH")
     safeRegisterUnitEvent(events, "UNIT_MAXHEALTH")
     -- Unfiltered UNIT_COMBAT so nameplate1..40 WOUND ticks can train DoT sizes in combat.

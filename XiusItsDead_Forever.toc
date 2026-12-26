@@ -2,7 +2,7 @@
 ## Title: |cffFFD100Xius|r It's Dead
 ## Notes: Secret-safe TTK (12s regression window), Target-frame + Nameplate DoT StatusBar marker, and "IT'S DEAD!" alert for World of Warcraft: Forever. Type /xdead
 ## Author: Xius
-## Version: 2.7.1
+## Version: 2.7.2
 ## IconTexture: Interface\Icons\Spell_Shadow_DeathCoil
 ## SavedVariables: XiusItsDeadDB
 ## LoadSavedVariablesFirst: 1
