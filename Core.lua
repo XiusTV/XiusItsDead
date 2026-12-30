@@ -26,7 +26,7 @@ local Fn = ns.Fn
 
 Const.ADDON = addonName
 Const.TITLE = "Xius It's Dead"
-Const.VERSION = "2.8.1"
+Const.VERSION = "2.8.2"
 Const.DB_VERSION = 12
 Const.LERP_SPEED = 18
 Const.WHITE = "Interface\\Buttons\\WHITE8X8"

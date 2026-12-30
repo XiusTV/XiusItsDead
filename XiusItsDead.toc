@@ -2,7 +2,7 @@
 ## Title: |cffFFD100Xius|r It's Dead
 ## Notes: Secret-safe TTK (12s regression window), Target-frame + Nameplate DoT StatusBar marker, "IT'S DEAD!" alert, and Plater-style nameplates for World of Warcraft: Forever. Type /xdead or /xplates
 ## Author: Xius
-## Version: 2.8.1
+## Version: 2.8.2
 ## IconTexture: Interface\Icons\Spell_Shadow_DeathCoil
 ## SavedVariables: XiusItsDeadDB
 ## LoadSavedVariablesFirst: 1

@@ -1,0 +1,4 @@
+package-as: XiusItsDead
+
+required-dependencies:
+  - xius-core
