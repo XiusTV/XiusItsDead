@@ -1,5 +1,5 @@
 --[[
-    Xius It's Dead — Core
+    Xius It's Dead â€” Core
     Namespace, defaults (3 presets + unit toggles), slash commands, boot.
     Modern / Forever API. DoTs use UNIT_SPELLCAST_SUCCEEDED + UNIT_AURA only.
 ]]
@@ -17,15 +17,17 @@ ns.UI = ns.UI or {}
 ns.Const = ns.Const or {}
 ns.Fn = ns.Fn or {}
 
+_G.XiusItsDead = _G.XiusItsDead or ns
+_G.XiusItsDead.hasEmbeddedPlates = true
+
 local State = ns.State
 local Const = ns.Const
 local Fn = ns.Fn
 
 Const.ADDON = addonName
 Const.TITLE = "Xius It's Dead"
-Const.VERSION = "2.7.2"
+Const.VERSION = "2.8.0"
 Const.DB_VERSION = 12
-Const.UPDATE_INTERVAL = 0.25
 Const.LERP_SPEED = 18
 Const.WHITE = "Interface\\Buttons\\WHITE8X8"
 Const.TEXTURE_DIR = "Interface\\AddOns\\" .. addonName .. "\\Textures\\"
@@ -316,6 +318,7 @@ Const.DEFAULTS = {
     ExecutePulse = true,
     ExecuteSound = false,
     IncludeDotDPS = false,
+    showDeathRecap = true,
 }
 
 ---------------------------------------------------------------------------
@@ -638,14 +641,10 @@ function Fn.ApplyPreset(id)
         return
     end
     local preset = Fn.FindById(Const.PRESETS, id)
-    if not preset or not preset.values then
+    if not preset then
         return
     end
-    for k, v in pairs(preset.values) do
-        db[k] = v
-    end
-    Fn.NotifyEnabled()
-    Fn.Print("Preset: " .. (preset.label or id))
+    Fn.Print("Preset '" .. (preset.label or id) .. "' is unused. Portrait and skull keys are not part of the live badge.")
 end
 
 function Fn.ResetAll()
@@ -675,6 +674,8 @@ local function MigrateDB(db)
         trackTarget = true, trackFocus = true, NameplateDotBar = true,
         AlertTTK = true, AlertPct = true,
         ExecutePulse = true, ExecuteSound = true, IncludeDotDPS = true,
+        showDeathRecap = true,
+        plates = true, platesMigrated = true,
         pos = true, focusPos = true, dbVersion = true,
     }
     for k in pairs(db) do
@@ -702,7 +703,7 @@ local function MigrateDB(db)
             db.pos = nil
         end
     end
-    -- v8–v12: clear stuck/outdated badge anchors so the freestanding mover starts clean.
+    -- v8â€“v12: clear stuck/outdated badge anchors so the freestanding mover starts clean.
     if prevVer < 12 then
         db.pos = nil
         db.focusPos = nil
@@ -776,6 +777,14 @@ local function RegisterSlash()
             end
             return
         end
+        if msg == "recap" then
+            if ns.DeathRecap and ns.DeathRecap.Show then
+                ns.DeathRecap.Show(ns.DeathRecap.Snapshot())
+            else
+                Fn.Print("Death Recap is not ready yet.")
+            end
+            return
+        end
         if msg == "debug" then
             if ns.Engine and ns.Engine.DebugTarget then
                 ns.Engine.DebugTarget()
@@ -824,6 +833,9 @@ boot:SetScript("OnEvent", function(self, event, arg1)
         end
         if ns.UI and ns.UI.OnLogin then
             ns.UI.OnLogin()
+        end
+        if ns.DeathRecap and ns.DeathRecap.Init then
+            ns.DeathRecap.Init()
         end
         if ns.Options and ns.Options.Setup then
             ns.Options.Setup()

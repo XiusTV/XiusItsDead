@@ -37,6 +37,7 @@ local UnitHealthMax = UnitHealthMax
 local UnitGUID = UnitGUID
 local UnitLevel = UnitLevel
 local InCombatLockdown = InCombatLockdown
+local unpack = unpack
 
 local State = ns.State
 local Const = ns.Const
@@ -2111,6 +2112,18 @@ local function onUpdate(self, elapsed)
         self.overlayAccum = 0
         ranWork = true
         Engine.PruneDotState(now)
+        if Engine._auraDirty then
+            Engine._auraDirty = nil
+            if Engine.SampleUnit("target", now) then
+                anyActive = true
+            end
+            if Engine.SampleUnit("focus", now) then
+                anyActive = true
+            end
+            if ns.UI and ns.UI.Paint then
+                ns.UI.Paint()
+            end
+        end
         if paintOverlays(now) then
             anyActive = true
         end
@@ -2196,7 +2209,13 @@ function Engine.SetEnabled(enabled)
         elseif ns.UI and ns.UI.Paint then
             ns.UI.Paint()
         end
+        if Engine.UnbindRuntimeEvents then
+            Engine.UnbindRuntimeEvents()
+        end
         return
+    end
+    if Engine.BindRuntimeEvents then
+        Engine.BindRuntimeEvents()
     end
     Engine.Kick()
 end
@@ -2282,21 +2301,27 @@ local function onEvent(_, event, arg1, arg2, arg3, arg4)
         if not isSafeStr(arg1) or (ns.UI and ns.UI.simActive) then
             return
         end
-        if arg1 == "target" or arg1 == "focus" then
-            if Engine.SampleUnit(arg1, GetTime()) then
-                syncTicker()
-            end
-            if ns.UI and ns.UI.Paint then
-                ns.UI.Paint()
-            end
-            if barsEnabled() and ns.UI and ns.UI.PaintUnitBar then
-                ns.UI.PaintUnitBar(arg1, GetTime())
-                syncTicker()
-            end
+        local tracked = (arg1 == "target" or arg1 == "focus") or (platesEnabled() and Engine.plates[arg1])
+        if not tracked then
+            return
         end
-        if platesEnabled() and Engine.plates[arg1] and ns.UI and ns.UI.PaintNameplate then
-            ns.UI.PaintNameplate(arg1, GetTime())
-            syncTicker()
+        -- Coalesce aura storms onto the existing 0.1s overlay tick.
+        Engine._auraDirty = true
+        syncTicker()
+        if not Engine.ticking and ns.UI then
+            local now = GetTime()
+            if arg1 == "target" or arg1 == "focus" then
+                Engine.SampleUnit(arg1, now)
+                if ns.UI.Paint then
+                    ns.UI.Paint()
+                end
+                if barsEnabled() and ns.UI.PaintUnitBar then
+                    ns.UI.PaintUnitBar(arg1, now)
+                end
+            elseif ns.UI.PaintNameplate then
+                ns.UI.PaintNameplate(arg1, now)
+            end
+            Engine._auraDirty = nil
         end
         return
     end
@@ -2433,13 +2458,162 @@ local function onEvent(_, event, arg1, arg2, arg3, arg4)
 end
 
 local function safeRegisterUnitEvent(frame, eventName)
-    if frame.RegisterUnitEvent then
-        local ok = pcall(frame.RegisterUnitEvent, frame, eventName, "target", "focus")
-        if ok then
-            return
+    if not frame.RegisterUnitEvent then
+        return
+    end
+    local ok = pcall(frame.RegisterUnitEvent, frame, eventName, "target", "focus")
+    if ok then
+        return
+    end
+    pcall(frame.RegisterUnitEvent, frame, eventName, "target")
+    pcall(frame.RegisterUnitEvent, frame, eventName, "focus")
+end
+
+local function BindAuraFallback()
+    local auraUnits = Engine._auraUnits
+    if not auraUnits then
+        auraUnits = { "target", "focus" }
+        for i = 1, 40 do
+            auraUnits[#auraUnits + 1] = "nameplate" .. i
+        end
+        Engine._auraUnits = auraUnits
+    end
+    if not events.RegisterUnitEvent then
+        return
+    end
+    local batch = 8
+    local index = 1
+    while index <= #auraUnits do
+        local chunk = {}
+        for n = index, math.min(index + batch - 1, #auraUnits) do
+            chunk[#chunk + 1] = auraUnits[n]
+        end
+        local ok = pcall(events.RegisterUnitEvent, events, "UNIT_AURA", unpack(chunk))
+        if not ok then
+            for n = 1, #chunk do
+                pcall(events.RegisterUnitEvent, events, "UNIT_AURA", chunk[n])
+            end
+        end
+        index = index + batch
+    end
+end
+
+function Engine.BindRuntimeEvents()
+    if Engine._runtimeBound then
+        return
+    end
+    Engine._runtimeBound = true
+    events:RegisterEvent("NAME_PLATE_UNIT_ADDED")
+    events:RegisterEvent("NAME_PLATE_UNIT_REMOVED")
+    events:RegisterEvent("PLAYER_LEVEL_UP")
+    events:RegisterEvent("PLAYER_TARGET_CHANGED")
+    events:RegisterEvent("PLAYER_FOCUS_CHANGED")
+    events:RegisterEvent("ENCOUNTER_START")
+    events:RegisterEvent("ENCOUNTER_END")
+    events:RegisterEvent("PLAYER_ENTERING_WORLD")
+    local core = _G.XiusCore
+    local coreAuraBound = false
+    if type(core) == "table" and type(core.UseService) == "function" then
+        local ac = core:UseService("AuraCache")
+        if ac and ac.EnableNameplateAuras then
+            pcall(ac.EnableNameplateAuras, ac)
+            coreAuraBound = true
         end
     end
-    pcall(frame.RegisterEvent, frame, eventName)
+    if not coreAuraBound then
+        BindAuraFallback()
+    end
+    safeRegisterUnitEvent(events, "UNIT_HEALTH")
+    safeRegisterUnitEvent(events, "UNIT_MAXHEALTH")
+    pcall(events.RegisterEvent, events, "UNIT_COMBAT")
+    local okCast = events.RegisterUnitEvent
+        and pcall(events.RegisterUnitEvent, events, "UNIT_SPELLCAST_SUCCEEDED", "player")
+    if not okCast then
+        pcall(events.RegisterEvent, events, "UNIT_SPELLCAST_SUCCEEDED")
+    end
+    if events.RegisterUnitEvent then
+        pcall(events.RegisterUnitEvent, events, "UNIT_SPELLCAST_SENT", "player")
+        pcall(events.RegisterUnitEvent, events, "UNIT_POWER_UPDATE", "player")
+    else
+        pcall(events.RegisterEvent, events, "UNIT_SPELLCAST_SENT")
+        pcall(events.RegisterEvent, events, "UNIT_POWER_UPDATE")
+    end
+    if type(core) == "table" and type(core.RegisterCallback) == "function" then
+        core:RegisterCallback("XIUS_COMBAT_ENTER", Engine, Engine.OnCombatEnter)
+        core:RegisterCallback("XIUS_COMBAT_LEAVE", Engine, Engine.OnCombatLeave)
+        if not Engine._auraCallback then
+            Engine._auraCallback = function(_, unit)
+                if not isSafeStr(unit) or (ns.UI and ns.UI.simActive) then
+                    return
+                end
+                if unit == "target" or unit == "focus" then
+                    if Engine.SampleUnit(unit, GetTime()) then
+                        syncTicker()
+                    end
+                    if ns.UI and ns.UI.Paint then
+                        ns.UI.Paint()
+                    end
+                    if barsEnabled() and ns.UI and ns.UI.PaintUnitBar then
+                        ns.UI.PaintUnitBar(unit, GetTime())
+                        syncTicker()
+                    end
+                end
+                if platesEnabled() and Engine.plates[unit] and ns.UI and ns.UI.PaintNameplate then
+                    ns.UI.PaintNameplate(unit, GetTime())
+                    syncTicker()
+                end
+            end
+        end
+        if not Engine._targetCallback then
+            Engine._targetCallback = function()
+                if Engine.SampleUnit("target", GetTime()) then
+                    syncTicker()
+                end
+            end
+        end
+        core:RegisterCallback("XIUS_UNIT_AURA_UPDATED", Engine, Engine._auraCallback)
+        core:RegisterCallback("XIUS_TARGET_CHANGED", Engine, Engine._targetCallback)
+    else
+        events:RegisterEvent("PLAYER_REGEN_DISABLED")
+        events:RegisterEvent("PLAYER_REGEN_ENABLED")
+    end
+end
+
+function Engine.UnbindRuntimeEvents()
+    if not Engine._runtimeBound then
+        return
+    end
+    Engine._runtimeBound = false
+    pcall(events.UnregisterEvent, events, "NAME_PLATE_UNIT_ADDED")
+    pcall(events.UnregisterEvent, events, "NAME_PLATE_UNIT_REMOVED")
+    pcall(events.UnregisterEvent, events, "PLAYER_LEVEL_UP")
+    pcall(events.UnregisterEvent, events, "PLAYER_TARGET_CHANGED")
+    pcall(events.UnregisterEvent, events, "PLAYER_FOCUS_CHANGED")
+    pcall(events.UnregisterEvent, events, "ENCOUNTER_START")
+    pcall(events.UnregisterEvent, events, "ENCOUNTER_END")
+    pcall(events.UnregisterEvent, events, "PLAYER_ENTERING_WORLD")
+    pcall(events.UnregisterEvent, events, "PLAYER_REGEN_DISABLED")
+    pcall(events.UnregisterEvent, events, "PLAYER_REGEN_ENABLED")
+    pcall(events.UnregisterEvent, events, "UNIT_AURA")
+    pcall(events.UnregisterEvent, events, "UNIT_HEALTH")
+    pcall(events.UnregisterEvent, events, "UNIT_MAXHEALTH")
+    pcall(events.UnregisterEvent, events, "UNIT_COMBAT")
+    pcall(events.UnregisterEvent, events, "UNIT_SPELLCAST_SUCCEEDED")
+    pcall(events.UnregisterEvent, events, "UNIT_SPELLCAST_SENT")
+    pcall(events.UnregisterEvent, events, "UNIT_POWER_UPDATE")
+    local core = _G.XiusCore
+    if type(core) == "table" and type(core.UseService) == "function" then
+        local ac = core:UseService("AuraCache")
+        if ac and ac.DisableNameplateAuras then
+            pcall(ac.DisableNameplateAuras, ac)
+        end
+    end
+    if type(core) == "table" and type(core.UnregisterCallback) == "function" then
+        core:UnregisterCallback("XIUS_COMBAT_ENTER", Engine)
+        core:UnregisterCallback("XIUS_COMBAT_LEAVE", Engine)
+        core:UnregisterCallback("XIUS_UNIT_AURA_UPDATED", Engine)
+        core:UnregisterCallback("XIUS_TARGET_CHANGED", Engine)
+    end
 end
 
 function Engine.OnCombatEnter()
@@ -2479,101 +2653,18 @@ function Engine.OnLogin()
     Engine.playerGUID = readSafeGUID("player")
     Engine.SeedDotTicks()
     events:SetScript("OnEvent", onEvent)
-    events:RegisterEvent("PLAYER_LEVEL_UP")
-    events:RegisterEvent("PLAYER_TARGET_CHANGED")
-    events:RegisterEvent("PLAYER_FOCUS_CHANGED")
-    local core = _G.XiusCore
-    if type(core) == "table" and type(core.RegisterCallback) == "function" then
-        core:RegisterCallback("XIUS_COMBAT_ENTER", Engine, Engine.OnCombatEnter)
-        core:RegisterCallback("XIUS_COMBAT_LEAVE", Engine, Engine.OnCombatLeave)
-    else
-        events:RegisterEvent("PLAYER_REGEN_DISABLED")
-        events:RegisterEvent("PLAYER_REGEN_ENABLED")
-    end
-    events:RegisterEvent("ENCOUNTER_START")
-    events:RegisterEvent("ENCOUNTER_END")
-    events:RegisterEvent("PLAYER_ENTERING_WORLD")
-    events:RegisterEvent("NAME_PLATE_UNIT_ADDED")
-    events:RegisterEvent("NAME_PLATE_UNIT_REMOVED")
-    local auraUnits = Engine._auraUnits
-    if not auraUnits then
-        auraUnits = { "target", "focus" }
-        for i = 1, 40 do
-            auraUnits[#auraUnits + 1] = "nameplate" .. i
-        end
-        Engine._auraUnits = auraUnits
-    end
-    local coreAuraBound = false
-    if type(core) == "table" and type(core.RegisterCallback) == "function" then
-        core:RegisterCallback("XIUS_UNIT_AURA_UPDATED", Engine, function(_, unit)
-            if not isSafeStr(unit) or (ns.UI and ns.UI.simActive) then
-                return
-            end
-            if unit == "target" or unit == "focus" then
-                if Engine.SampleUnit(unit, GetTime()) then
-                    syncTicker()
-                end
-                if ns.UI and ns.UI.Paint then
-                    ns.UI.Paint()
-                end
-                if barsEnabled() and ns.UI and ns.UI.PaintUnitBar then
-                    ns.UI.PaintUnitBar(unit, GetTime())
-                    syncTicker()
+    if not State.db or State.db.enabled ~= false then
+        Engine.BindRuntimeEvents()
+        if type(UnitExists) == "function" then
+            for i = 1, 40 do
+                local np = "nameplate" .. i
+                if safeTruth(UnitExists, np) == true then
+                    Engine.plates[np] = true
                 end
             end
-            if platesEnabled() and Engine.plates[unit] and ns.UI and ns.UI.PaintNameplate then
-                ns.UI.PaintNameplate(unit, GetTime())
-                syncTicker()
-            end
-        end)
-        core:RegisterCallback("XIUS_TARGET_CHANGED", Engine, function()
-            if Engine.SampleUnit("target", GetTime()) then
-                syncTicker()
-            end
-        end)
-        if core.UseService then
-            local ac = core:UseService("AuraCache")
-            if ac and ac.EnableNameplateAuras then
-                pcall(ac.EnableNameplateAuras, ac)
-                coreAuraBound = true
-            end
         end
+        Engine.Kick()
     end
-    if not coreAuraBound then
-        if events.RegisterUnitEvent then
-            local ok = pcall(events.RegisterUnitEvent, events, "UNIT_AURA", unpack(auraUnits))
-            if not ok then
-                events:RegisterEvent("UNIT_AURA")
-            end
-        else
-            events:RegisterEvent("UNIT_AURA")
-        end
-    end
-    safeRegisterUnitEvent(events, "UNIT_HEALTH")
-    safeRegisterUnitEvent(events, "UNIT_MAXHEALTH")
-    -- Unfiltered UNIT_COMBAT so nameplate1..40 WOUND ticks can train DoT sizes in combat.
-    pcall(events.RegisterEvent, events, "UNIT_COMBAT")
-    local okCast = events.RegisterUnitEvent
-        and pcall(events.RegisterUnitEvent, events, "UNIT_SPELLCAST_SUCCEEDED", "player")
-    if not okCast then
-        pcall(events.RegisterEvent, events, "UNIT_SPELLCAST_SUCCEEDED")
-    end
-    if events.RegisterUnitEvent then
-        pcall(events.RegisterUnitEvent, events, "UNIT_SPELLCAST_SENT", "player")
-        pcall(events.RegisterUnitEvent, events, "UNIT_POWER_UPDATE", "player")
-    else
-        pcall(events.RegisterEvent, events, "UNIT_SPELLCAST_SENT")
-        pcall(events.RegisterEvent, events, "UNIT_POWER_UPDATE")
-    end
-    if type(UnitExists) == "function" then
-        for i = 1, 40 do
-            local np = "nameplate" .. i
-            if safeTruth(UnitExists, np) == true then
-                Engine.plates[np] = true
-            end
-        end
-    end
-    Engine.Kick()
 end
 
 local function formatRawUnitVal(fn, unit)

@@ -27,7 +27,6 @@ local UIParent = UIParent
 local PlaySound = PlaySound
 local UnitGUID = UnitGUID
 local UnitExists = UnitExists
-local InCombatLockdown = InCombatLockdown
 
 local State = ns.State
 local Const = ns.Const
@@ -304,7 +303,7 @@ function UI.CreateBadge(name)
         if not UI.moverUnlocked then
             return
         end
-        if InCombatLockdown and InCombatLockdown() then
+        if Fn.InCombat and Fn.InCombat() then
             return
         end
         self._xidDragging = true
@@ -1217,6 +1216,9 @@ local function createBar()
     lethal:SetStatusBarColor(0, 0, 0, 0)
     lethal:Hide()
 
+    bar.xiusOverlay = true
+    sb.xiusOverlay = true
+    lethal.xiusOverlay = true
     bar.sb = sb
     bar.span = span
     bar.fill = fill
@@ -2044,7 +2046,7 @@ local function simOnUpdate(_, dt)
         simDriver:Hide()
         return
     end
-    if InCombatLockdown and InCombatLockdown() then
+    if Fn.InCombat and Fn.InCombat() then
         UI.StopSimulation(true)
         return
     end
@@ -2128,7 +2130,7 @@ function UI.StopSimulation(fromCombat)
 end
 
 function UI.StartSimulation()
-    if InCombatLockdown and InCombatLockdown() then
+    if Fn.InCombat and Fn.InCombat() then
         if Fn.Print then
             Fn.Print("Cannot run simulation while in combat.")
         end

@@ -20,7 +20,8 @@ local Options = ns.Options
 local fallbackFrame
 
 local SUB_TABS = {
-    { id = "general", text = "General" },
+    { id = "general", text = "It's Dead" },
+    { id = "plates", text = "Plates" },
     { id = "simulate", text = "Simulate & Reset" },
 }
 
@@ -125,6 +126,20 @@ local function BuildGeneral(api, db)
         db.ExecuteSound = value and true or false
         Apply()
     end, "Plays a subtle ping once per target when your active DoTs become lethal.")
+    api:AddSection("Death Recap")
+    api:AddCheckbox("Show Death Recap on death", function()
+        return db.showDeathRecap ~= false
+    end, function(value)
+        db.showDeathRecap = value and true or false
+        if not db.showDeathRecap and ns.DeathRecap and ns.DeathRecap.Hide then
+            ns.DeathRecap.Hide()
+        end
+    end, "When you die, shows which class defensives, healthstones, and healing potions were ready.")
+    api:AddButtonRow("Preview the Death Recap panel with your current cooldowns", "Preview", function()
+        if ns.DeathRecap and ns.DeathRecap.Show then
+            ns.DeathRecap.Show(ns.DeathRecap.Snapshot())
+        end
+    end, "Opens the Death Recap panel now so you can check the Defensives Ready row. Type /xdead recap for the same preview.")
 end
 
 local function BuildSimulateTab(api)
@@ -164,6 +179,7 @@ function Options.Setup()
         group = "HUD & Combat",
         order = 35,
         hidePageTitle = true,
+        slashCommands = { "/xdead", "/xplates", "/xiusplates", "/plates", "/xp" },
         activeSubTab = "general",
         subTabs = SUB_TABS,
         defaults = Const.DEFAULTS,
@@ -181,7 +197,13 @@ function Options.Setup()
                 return
             end
             local subTab = tabId or (spec and spec.activeSubTab) or "general"
-            if subTab == "simulate" then
+            if subTab == "plates" then
+                if ns.PlatesNs and ns.PlatesNs.Options and ns.PlatesNs.Options.BuildContent then
+                    ns.PlatesNs.Options.BuildContent(api)
+                else
+                    api:AddNote("Xius Plates module is still loading.")
+                end
+            elseif subTab == "simulate" then
                 BuildSimulateTab(api)
             else
                 BuildGeneral(api, db)

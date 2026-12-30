@@ -1,8 +1,8 @@
 ## Interface: 16001
 ## Title: |cffFFD100Xius|r It's Dead
-## Notes: Secret-safe TTK (12s regression window), Target-frame + Nameplate DoT StatusBar marker, and "IT'S DEAD!" alert for World of Warcraft: Forever. Type /xdead
+## Notes: Secret-safe TTK (12s regression window), Target-frame + Nameplate DoT StatusBar marker, "IT'S DEAD!" alert, and Plater-style nameplates for World of Warcraft: Forever. Type /xdead or /xplates
 ## Author: Xius
-## Version: 2.7.2
+## Version: 2.8.0
 ## IconTexture: Interface\Icons\Spell_Shadow_DeathCoil
 ## SavedVariables: XiusItsDeadDB
 ## LoadSavedVariablesFirst: 1
@@ -14,4 +14,8 @@
 Core.lua
 Engine.lua
 Overlays.lua
+DeathRecap.lua
+Modules\PlatesCore.lua
+Modules\Plates.lua
+Modules\PlatesOptions.lua
 Options.lua
