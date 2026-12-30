@@ -1,58 +1,38 @@
-# Xius It's Dead
+# Xius ItsDead
 
-> DoT kill prediction overlays, Time-to-Kill readout, and the “IT'S DEAD!” alert.
+**CurseForge:** [**Download on CurseForge**](https://www.curseforge.com/wow/addons/xius-itsdead)
 
-## Overview
-
-**Xius It's Dead** watches your damage-over-time effects and health trends, then paints clear overlays on unit frames and nameplates when a target is about to die. A Time-to-Kill (TTK) badge and crimson **IT'S DEAD!** alert help you finish kills without guessing.
-
-Settings live inside **Xius Core**. Open them with `/xdead` or from the `/xius` workspace.
+DoT kill prediction, Time-to-Kill feedback, death recap, and integrated nameplates built and tested for **WoW Forever**. Includes the former standalone **Xius Plates** addon.
 
 ## Features
 
-- **Time-to-Kill badge** — Live TTK estimate for your target (and optional focus)
-- **“IT'S DEAD!” alert** — Triggers when your active player DoTs will finish the target
-- **Health-bar DoT overlays** — Striped remaining-DoT segments and a lethal threshold line on target/focus frames
-- **Nameplate support** — DoT status painting on enemy nameplates (Blizzard and custom layouts)
-- **Portrait / skull options** — Optional red portrait mark and auto-skull when a kill is locked in
-- **Presets** — Quick looks: Minimal, Classic, and Ultimate
-- **Secret-safe Forever handling** — Built to work with Forever’s protected health values without throwing errors
-- **Simulation test** — Preview the TTK countdown and DoT bar with `/xdead test`
-- **Xius Core integration** — Unit toggles, alert style, and presets in the shared settings window
+- **Kill Prediction & Time-to-Kill:** DoT lethal-damage overlays, Time-to-Kill readout, and the "IT'S DEAD!" alert.
+- **Integrated Nameplates:** Clean nameplates with single-tracker interrupt-ready cast bar tinting, cast target names, and secret-safe `INTERRUPTED [Name]` callouts.
+- **Death Recap Panel:** Pairs the last 5 lethal hits and HP% bars with an Unused Defensives strip and post-combat secret-drop polling.
 
-## Slash Commands
+## Requirements
 
-Primary command: `/xdead` (aliases: `/xid`, `/xiusitsdead`)
+- Requires [**Xius Core**](https://www.curseforge.com/wow/addons/xius-core) — Central settings hub, profiles, minimap button, UI styling, QoL, graphics, and diagnostics.
 
-| Command | Action |
-| :--- | :--- |
-| `/xdead` | Open It's Dead settings in Xius Core |
-| `/xdead test` | Simulate a TTK countdown and DoT overlay |
-| `/xdead preset <id>` | Apply a preset (`minimal`, `classic`, `ultimate`) |
-| `/xdead reset` | Reset settings |
-| `/xdead debug` | Print target overlay diagnostics |
+## Part of the Xius Suite
 
-## Dependencies
+- [**Xius Commerce**](https://www.curseforge.com/wow/addons/xius-commerce) — Unified One Bank, offline alt banking, Auction House tools, and Guild Professions scanner.
+- [**Xius Loot**](https://www.curseforge.com/wow/addons/xius-loot) — Raid/dungeon roll tracker, `softres.it` import, Master Loot tools, FastLoot, trade timers, and CSV history.
+- [**Xius Maps**](https://www.curseforge.com/wow/addons/xius-maps) — World map enhancements, dungeon maps with boss loot/abilities, routes, and toggleable Classic Quest Log.
+- [**Xius Guide**](https://www.curseforge.com/wow/addons/xius-guide) — In-game leveling guides (*Solo Fast* & *Completionist*), quest pins, waypoints, and gear upgrade popups.
+- [**Xius Tracker**](https://www.curseforge.com/wow/addons/xius-xp-and-reputation-tracker) — XP/rep/gold/kills-to-level tracking, buff assignments, missing-buff reminders, kill streaks, and spell upgrade alerts.
+- [**Xius Frames**](https://www.curseforge.com/wow/addons/xius-frames) — Clean, customizable unit, party, and raid frames styled to match the suite.
+- [**Xius Threat Meter**](https://www.curseforge.com/wow/addons/xius-threat-meter) — Lightweight, accurate threat meter for dungeons and raids.
+- [**Xius Marks Bar**](https://www.curseforge.com/wow/addons/xius-marks-bar) — Compact bar for raid markers, ready checks, pull timers, and break timers.
+- [**Xius LFG**](https://www.curseforge.com/wow/addons/xius-lfg) — Looking-for-group browser combined with Xius Chat (spam filter, whisper alerts, and shared chat history).
+- [**Xius ItsDead**](https://www.curseforge.com/wow/addons/xius-itsdead) — Target/kill feedback and integrated nameplates (includes the former *Xius Plates*).
+- [**Xius Tooltip**](https://www.curseforge.com/wow/addons/xius-tooltip) — Enhanced, clean item and unit tooltips.
+- [**Xius GearSet**](https://www.curseforge.com/wow/addons/xius-gearset) — Quick equipment set manager for swapping gear between roles and activities.
 
-Requires **[Xius Core](https://github.com/XiusTV/XiusCore)** (`/xius`).
+---
 
-## Compatibility
+## Support
 
-Built for **WoW Forever**.
+If you enjoy the Xius addons and want to support ongoing development, consider buying me a coffee: [**buymeacoffee.com/xius**](https://buymeacoffee.com/xius)
 
-## More from Xius
-
-- **[Xius Core](https://www.curseforge.com/wow/addons/xius-core):** Central configuration hub and QoL suite.
-- **[Xius Tooltip](https://www.curseforge.com/wow/addons/xius-tooltip):** Classic unit and item tooltips with Gear Rating, class borders, and docked bars.
-- **[Xius Threat Meter](https://www.curseforge.com/wow/addons/xius-threat-meter):** Lightweight aggro tracking.
-- **[Xius XP & Rep Tracker](https://www.curseforge.com/wow/addons/xius-xp-and-reputation-tracker):** Session progress monitoring.
-- **[Xius Marks Bar](https://www.curseforge.com/wow/addons/xius-marks-bar):** Compact raid marking.
-- **[Xius Max Graphics](https://www.curseforge.com/wow/addons/xius-max-graphics):** Engine optimization tool.
-- **[Xius Kill Streak](https://www.curseforge.com/wow/addons/xius-kill-streak):** Combat performance announcements.
-- **[Xius Gear Set](https://www.curseforge.com/wow/addons/xius-gear-set):** Quick equipment set manager.
-- **[Xius Spell Upgrade](https://www.curseforge.com/wow/addons/xius-spell-upgrade):** Action bar spell rank upgrade alerts.
-- **[Xius Debug](https://www.curseforge.com/wow/addons/xius-debug):** Developer diagnostic utility.
-
-## Author
-
-**Xius** ([Twitch](https://www.twitch.tv/xiustv) | [GitHub](https://github.com/XiusTV))
+- **AI Disclosure:** This addon was developed with the assistance of AI coding tools.
